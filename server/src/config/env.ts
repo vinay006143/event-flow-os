@@ -14,6 +14,7 @@ const envSchema = z.object({
   TIMEZONE: z.string().default('Asia/Kolkata'),
 
   FRONTEND_URL: z.string().default('http://localhost:5173'),
+  BACKEND_PUBLIC_URL: z.string().default(''),
   CORS_ORIGINS: z.string().default('http://localhost:5173,http://localhost:4173'),
 
   MONGODB_URI: z.string().default('mongodb://localhost:27017/eventflow_os'),
@@ -50,10 +51,11 @@ const envSchema = z.object({
   PHONEPE_CALLBACK_URL: z.string().default('http://localhost:4000/api/v1/payments/webhook/phonepe'),
   PHONEPE_REDIRECT_URL: z.string().default('http://localhost:5173/payment/callback'),
 
-  WHATSAPP_PROVIDER_MODE: z.enum(['development', 'meta_cloud']).default('development'),
-  WHATSAPP_API_URL: z.string().default('https://graph.facebook.com/v21.0'),
-  WHATSAPP_PHONE_NUMBER_ID: z.string().default(''),
-  WHATSAPP_ACCESS_TOKEN: z.string().default(''),
+  WHATSAPP_PROVIDER_MODE: z.enum(['development', 'twilio']).default('development'),
+  TWILIO_API_URL: z.string().default('https://api.twilio.com/2010-04-01'),
+  TWILIO_ACCOUNT_SID: z.string().default(''),
+  TWILIO_AUTH_TOKEN: z.string().default(''),
+  TWILIO_WHATSAPP_FROM: z.string().default('whatsapp:+14155238886'),
 
   EMAIL_PROVIDER_MODE: z.enum(['development', 'smtp']).default('development'),
   SMTP_HOST: z.string().default(''),

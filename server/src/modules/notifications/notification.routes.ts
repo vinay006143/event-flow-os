@@ -7,13 +7,41 @@ import { NotificationLogModel } from './notification.model.js';
 import {
   broadcastAdminAnnouncement,
   dispatchBookingTicketsNotifications,
+  getEphemeralMedia,
+  getWelcomePosterBuffer,
   previewBroadcastRecipients,
   retryNotificationById,
   type BroadcastAudience,
 } from './notification.service.js';
+import { NotFoundError } from '../../utils/errors.js';
 import { recordAudit } from '../audit/audit.service.js';
 
 const router = Router();
+
+// Public media endpoints so Twilio WhatsApp API can fetch greeting/broadcast images via MediaUrl
+router.get('/media/welcome-poster.jpg', async (_req, res, next) => {
+  try {
+    const buf = await getWelcomePosterBuffer();
+    if (!buf) throw new NotFoundError('Welcome poster asset not found');
+    res.setHeader('Content-Type', 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=3600');
+    res.send(buf);
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.get('/media/:mediaId', (req, res, next) => {
+  try {
+    const entry = getEphemeralMedia(String(req.params.mediaId));
+    if (!entry) throw new NotFoundError('Notification media expired or not found');
+    res.setHeader('Content-Type', entry.mimeType);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.send(entry.buffer);
+  } catch (err) {
+    next(err);
+  }
+});
 
 const attachmentSchema = z
   .object({

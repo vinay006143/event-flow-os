@@ -1,3 +1,4 @@
+import crypto from 'crypto';
 import fs from 'fs/promises';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -12,7 +13,53 @@ import { getOrCreateEventConfig } from '../event/event.service.js';
 import { BadRequestError, NotFoundError } from '../../utils/errors.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 let cachedWelcomePosterBuffer;
-async function getWelcomePosterBuffer() {
+const ephemeralMediaStore = new Map();
+export function getPublicBackendUrl() {
+    const configured = (env.BACKEND_PUBLIC_URL || process.env.RENDER_EXTERNAL_URL || '').trim();
+    if (configured)
+        return configured.replace(/\/+$/, '');
+    return `http://localhost:${env.API_PORT}`;
+}
+function isPublicHttpUrl(urlStr) {
+    try {
+        const parsed = new URL(urlStr);
+        if (!['http:', 'https:'].includes(parsed.protocol))
+            return false;
+        const host = parsed.hostname.toLowerCase();
+        return host !== 'localhost' && host !== '127.0.0.1' && host !== '0.0.0.0' && host !== '::1';
+    }
+    catch {
+        return false;
+    }
+}
+function registerEphemeralMedia(att) {
+    if (!att.buffer)
+        return null;
+    const now = Date.now();
+    for (const [key, entry] of ephemeralMediaStore.entries()) {
+        if (entry.expiresAt <= now)
+            ephemeralMediaStore.delete(key);
+    }
+    const mediaId = crypto.randomUUID();
+    ephemeralMediaStore.set(mediaId, {
+        buffer: att.buffer,
+        mimeType: att.mimeType,
+        filename: att.filename,
+        expiresAt: now + 15 * 60 * 1000,
+    });
+    return `${getPublicBackendUrl()}/api/v1/notifications/media/${mediaId}`;
+}
+export function getEphemeralMedia(mediaId) {
+    const entry = ephemeralMediaStore.get(mediaId);
+    if (!entry)
+        return null;
+    if (entry.expiresAt <= Date.now()) {
+        ephemeralMediaStore.delete(mediaId);
+        return null;
+    }
+    return entry;
+}
+export async function getWelcomePosterBuffer() {
     if (cachedWelcomePosterBuffer !== undefined)
         return cachedWelcomePosterBuffer;
     const candidates = [
@@ -95,82 +142,63 @@ function buildAttachmentLogMeta(attachments = []) {
         attachmentUrl: first.url,
     };
 }
-async function uploadWhatsAppMedia(att) {
-    if (!att.buffer) {
-        throw new Error('Cannot upload media without binary buffer');
+export function formatTwilioWhatsAppAddress(raw) {
+    const trimmed = raw.trim().replace(/^whatsapp:/i, '');
+    const hasPlus = trimmed.startsWith('+');
+    let digits = trimmed.replace(/[^0-9]/g, '');
+    if (!hasPlus) {
+        if (digits.length === 11 && digits.startsWith('0')) {
+            digits = digits.slice(1);
+        }
+        if (digits.length === 10) {
+            digits = `91${digits}`;
+        }
     }
-    const form = new FormData();
-    form.append('messaging_product', 'whatsapp');
-    form.append('type', att.mimeType);
-    form.append('file', new Blob([new Uint8Array(att.buffer)], { type: att.mimeType }), att.filename);
-    const response = await fetch(`${env.WHATSAPP_API_URL}/${env.WHATSAPP_PHONE_NUMBER_ID}/media`, {
+    return `whatsapp:+${digits}`;
+}
+async function sendViaTwilioWhatsApp(to, text, attachments = []) {
+    if (!env.TWILIO_ACCOUNT_SID || !env.TWILIO_AUTH_TOKEN || !env.TWILIO_WHATSAPP_FROM) {
+        return {
+            success: false,
+            error: 'Twilio credentials missing (set TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_WHATSAPP_FROM)',
+        };
+    }
+    const form = new URLSearchParams();
+    form.set('From', formatTwilioWhatsAppAddress(env.TWILIO_WHATSAPP_FROM));
+    form.set('To', formatTwilioWhatsAppAddress(to));
+    form.set('Body', text.slice(0, 1600));
+    const primaryImage = attachments[0];
+    if (primaryImage) {
+        const mediaUrl = primaryImage.url || registerEphemeralMedia(primaryImage);
+        if (mediaUrl && isPublicHttpUrl(mediaUrl)) {
+            form.set('MediaUrl', mediaUrl);
+        }
+        else if (mediaUrl) {
+            logger.warn({ mediaUrl }, 'Twilio WhatsApp MediaUrl skipped because URL is localhost/private; set BACKEND_PUBLIC_URL to your public HTTPS server (e.g. Render or ngrok) to attach images.');
+        }
+    }
+    const basicAuth = Buffer.from(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`).toString('base64');
+    const endpoint = `${env.TWILIO_API_URL.replace(/\/+$/, '')}/Accounts/${env.TWILIO_ACCOUNT_SID}/Messages.json`;
+    const response = await fetch(endpoint, {
         method: 'POST',
         headers: {
-            Authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}`,
+            Authorization: `Basic ${basicAuth}`,
+            'Content-Type': 'application/x-www-form-urlencoded',
         },
-        body: form,
+        body: form.toString(),
     });
     const data = (await response.json());
-    if (!response.ok || !data.id) {
-        throw new Error(data.error?.message ?? `WhatsApp media upload failed (${response.status})`);
+    if (!response.ok || !data.sid) {
+        return {
+            success: false,
+            error: data.message ?? `Twilio WhatsApp HTTP ${response.status}`,
+        };
     }
-    return data.id;
+    return { success: true, providerMessageId: data.sid };
 }
 async function sendViaWhatsAppAdapter(to, text, attachments = []) {
-    if (env.WHATSAPP_PROVIDER_MODE === 'meta_cloud' && env.WHATSAPP_PHONE_NUMBER_ID && env.WHATSAPP_ACCESS_TOKEN) {
-        const cleanPhone = to.replace(/[^0-9]/g, '');
-        const formattedPhone = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
-        const primaryImage = attachments[0];
-        let payload;
-        if (primaryImage) {
-            const caption = text.slice(0, 1024);
-            if (primaryImage.buffer) {
-                const mediaId = await uploadWhatsAppMedia(primaryImage);
-                payload = {
-                    messaging_product: 'whatsapp',
-                    to: formattedPhone,
-                    type: 'image',
-                    image: { id: mediaId, caption },
-                };
-            }
-            else if (primaryImage.url) {
-                payload = {
-                    messaging_product: 'whatsapp',
-                    to: formattedPhone,
-                    type: 'image',
-                    image: { link: primaryImage.url, caption },
-                };
-            }
-            else {
-                payload = {
-                    messaging_product: 'whatsapp',
-                    to: formattedPhone,
-                    type: 'text',
-                    text: { body: text },
-                };
-            }
-        }
-        else {
-            payload = {
-                messaging_product: 'whatsapp',
-                to: formattedPhone,
-                type: 'text',
-                text: { body: text },
-            };
-        }
-        const response = await fetch(`${env.WHATSAPP_API_URL}/${env.WHATSAPP_PHONE_NUMBER_ID}/messages`, {
-            method: 'POST',
-            headers: {
-                Authorization: `Bearer ${env.WHATSAPP_ACCESS_TOKEN}`,
-                'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(payload),
-        });
-        const data = (await response.json());
-        if (!response.ok) {
-            return { success: false, error: data.error?.message ?? `WhatsApp HTTP ${response.status}` };
-        }
-        return { success: true, providerMessageId: data.messages?.[0]?.id };
+    if (env.WHATSAPP_PROVIDER_MODE === 'twilio') {
+        return sendViaTwilioWhatsApp(to, text, attachments);
     }
     // Development adapter
     logger.info({
@@ -223,12 +251,14 @@ export async function dispatchRegistrationGreetingNotification(bookingId) {
         return null;
     }
     const posterBuf = await getWelcomePosterBuffer();
+    const posterUrl = `${getPublicBackendUrl()}/api/v1/notifications/media/welcome-poster.jpg`;
     const attachments = posterBuf
         ? [
             {
                 filename: 'night-of-devotion-welcome.jpg',
                 mimeType: 'image/jpeg',
                 buffer: posterBuf,
+                url: posterUrl,
             },
         ]
         : [];
@@ -257,7 +287,7 @@ export async function dispatchBookingTicketsNotifications(bookingId) {
     const booking = await BookingModel.findById(bookingId);
     if (!booking)
         throw new NotFoundError('Booking not found');
-    const tickets = await TicketModel.find({ bookingId: booking._id, status: 'ISSUED' });
+    const tickets = await TicketModel.find({ bookingId: booking._id, status: { $in: ['ISSUED', 'CHECKED_IN'] } });
     const event = await getOrCreateEventConfig();
     const ticketAttachments = [];
     for (const t of tickets) {
@@ -267,6 +297,7 @@ export async function dispatchBookingTicketsNotifications(bookingId) {
                 filename: `${t.ticketId}-pass.png`,
                 mimeType: 'image/png',
                 buffer: png,
+                url: `${getPublicBackendUrl()}/api/v1/tickets/pass/${t.secureReference}/download?format=png`,
             });
         }
         catch (err) {

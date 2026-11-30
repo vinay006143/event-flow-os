@@ -98,4 +98,12 @@ describe('Unit: Crypto, QR Security & State Machine', () => {
     expect(expired).toBeNull();
     expect(store.get('efo_enc_vault_staff_v1')).toBeUndefined();
   });
+
+  it('formats Indian and E.164 phone numbers cleanly for Twilio WhatsApp API', async () => {
+    const { formatTwilioWhatsAppAddress } = await import('../../server/src/modules/notifications/notification.service.js');
+    expect(formatTwilioWhatsAppAddress('9876543210')).toBe('whatsapp:+919876543210');
+    expect(formatTwilioWhatsAppAddress('09876543210')).toBe('whatsapp:+919876543210');
+    expect(formatTwilioWhatsAppAddress('+91 98765 43210')).toBe('whatsapp:+919876543210');
+    expect(formatTwilioWhatsAppAddress('whatsapp:+14155238886')).toBe('whatsapp:+14155238886');
+  });
 });

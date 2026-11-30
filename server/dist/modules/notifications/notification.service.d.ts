@@ -1,4 +1,13 @@
 import { type INotificationLog } from './notification.model.js';
+interface EphemeralMediaEntry {
+    buffer: Buffer;
+    mimeType: string;
+    filename: string;
+    expiresAt: number;
+}
+export declare function getPublicBackendUrl(): string;
+export declare function getEphemeralMedia(mediaId: string): EphemeralMediaEntry | null;
+export declare function getWelcomePosterBuffer(): Promise<Buffer | null>;
 export interface NotificationAttachment {
     filename: string;
     mimeType: string;
@@ -12,6 +21,7 @@ export interface AdminAttachmentInput {
     dataUrl?: string;
     url?: string;
 }
+export declare function formatTwilioWhatsAppAddress(raw: string): string;
 export declare function dispatchRegistrationGreetingNotification(bookingId: string): Promise<INotificationLog | null>;
 export declare function dispatchBookingTicketsNotifications(bookingId: string): Promise<INotificationLog[]>;
 export declare function sendOtpNotification(params: {
@@ -26,7 +36,7 @@ export declare function previewBroadcastRecipients(params: {
 }): Promise<{
     attendeeCount: number;
     uniqueWhatsAppCount: number;
-    whatsappMode: "development" | "meta_cloud";
+    whatsappMode: "development" | "twilio";
 }>;
 export declare function broadcastAdminAnnouncement(params: {
     channels?: Array<'WHATSAPP'>;
@@ -49,4 +59,5 @@ export declare function broadcastAdminAnnouncement(params: {
         url: string | undefined;
     } | null;
 }>;
+export {};
 //# sourceMappingURL=notification.service.d.ts.map

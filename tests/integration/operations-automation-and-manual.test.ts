@@ -688,4 +688,80 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
     expect(partialOut.body.data.ticket.checkedInCount).toBe(3);
     expect(partialOut.body.data.ticket.checkedOutCount).toBe(2);
   });
+
+  it('Twilio WhatsApp Provider: dispatches Thank-You greeting with public MediaUrl pass image and exposes welcome poster media route', async () => {
+    const posterRes = await request(app).get('/api/v1/notifications/media/welcome-poster.jpg');
+    expect(posterRes.status).toBe(200);
+    expect(posterRes.headers['content-type']).toContain('image/jpeg');
+
+    const booking = await BookingModel.findOne({ status: 'PAID' }).sort({ createdAt: -1 });
+    expect(booking).toBeTruthy();
+
+    const { env } = await import('../../server/src/config/env.js');
+    const { dispatchBookingTicketsNotifications, dispatchRegistrationGreetingNotification } = await import(
+      '../../server/src/modules/notifications/notification.service.js'
+    );
+
+    const prevMode = env.WHATSAPP_PROVIDER_MODE;
+    const prevSid = env.TWILIO_ACCOUNT_SID;
+    const prevToken = env.TWILIO_AUTH_TOKEN;
+    const prevFrom = env.TWILIO_WHATSAPP_FROM;
+    const prevPublic = env.BACKEND_PUBLIC_URL;
+    const origFetch = globalThis.fetch;
+
+    const captured: Array<{ url: string; init?: RequestInit }> = [];
+    try {
+      env.WHATSAPP_PROVIDER_MODE = 'twilio';
+      env.TWILIO_ACCOUNT_SID = 'ACtest1234567890';
+      env.TWILIO_AUTH_TOKEN = 'twilio-test-auth-token';
+      env.TWILIO_WHATSAPP_FROM = 'whatsapp:+14155238886';
+      env.BACKEND_PUBLIC_URL = 'https://event-flow-os.onrender.com';
+
+      globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+        captured.push({ url: String(url), init });
+        return new Response(JSON.stringify({ sid: 'SMtwilio987654', status: 'queued' }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch;
+
+      const greetingLog = await dispatchRegistrationGreetingNotification(String(booking!._id));
+      expect(greetingLog?.status).toBe('SENT');
+      expect(greetingLog?.providerMode).toBe('twilio');
+
+      const logs = await dispatchBookingTicketsNotifications(String(booking!._id));
+      expect(logs.length).toBe(1);
+      expect(logs[0].status).toBe('SENT');
+      expect(logs[0].providerMode).toBe('twilio');
+      expect(logs[0].providerMessageId).toBe('SMtwilio987654');
+
+      expect(captured.length).toBe(2);
+      expect(captured[0].url).toBe('https://api.twilio.com/2010-04-01/Accounts/ACtest1234567890/Messages.json');
+      const headers = captured[0].init?.headers as Record<string, string>;
+      expect(headers.Authorization).toBe(
+        `Basic ${Buffer.from('ACtest1234567890:twilio-test-auth-token').toString('base64')}`,
+      );
+
+      const greetingParams = new URLSearchParams(String(captured[0].init?.body ?? ''));
+      expect(greetingParams.get('Body')).toContain('Thank you for registering');
+      expect(greetingParams.get('MediaUrl')).toBe(
+        'https://event-flow-os.onrender.com/api/v1/notifications/media/welcome-poster.jpg',
+      );
+
+      const ticketParams = new URLSearchParams(String(captured[1].init?.body ?? ''));
+      expect(ticketParams.get('From')).toBe('whatsapp:+14155238886');
+      expect(ticketParams.get('To')).toMatch(/^whatsapp:\+91\d{10}$/);
+      expect(ticketParams.get('Body')).toContain('Thank you for registering');
+      expect(ticketParams.get('MediaUrl')).toMatch(
+        /^https:\/\/event-flow-os\.onrender\.com\/api\/v1\/tickets\/pass\/.+\/download\?format=png$/,
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+      env.WHATSAPP_PROVIDER_MODE = prevMode;
+      env.TWILIO_ACCOUNT_SID = prevSid;
+      env.TWILIO_AUTH_TOKEN = prevToken;
+      env.TWILIO_WHATSAPP_FROM = prevFrom;
+      env.BACKEND_PUBLIC_URL = prevPublic;
+    }
+  });
 });
