@@ -192,18 +192,43 @@ async function sendViaTwilioWhatsApp(to, text, attachments = []) {
         return { res, body };
     };
     let { res: response, body: data } = await postForm(form);
+    const resolvedMediaUrl = form.get('MediaUrl');
     // Twilio Free Trial accounts restrict MediaUrl with "trial accounts have limited parameter access".
     // Retry once without MediaUrl so verified Sandbox recipients still receive the Thank-You message and pass link.
     if ((!response.ok || !data.sid) &&
         form.has('MediaUrl') &&
         /trial accounts have limited parameter access/i.test(data.message ?? '')) {
-        const mediaUrl = form.get('MediaUrl');
-        logger.warn({ to: form.get('To'), mediaUrl }, 'Twilio Trial account rejected MediaUrl attachment; retrying as text + direct image/pass link');
+        logger.warn({ to: form.get('To'), mediaUrl: resolvedMediaUrl }, 'Twilio Trial account rejected MediaUrl attachment; retrying as text + direct image/pass link');
         form.delete('MediaUrl');
-        if (mediaUrl) {
-            form.set('Body', `${text}\n🖼️ Pass/Poster Image: ${mediaUrl}`.slice(0, 1600));
+        if (resolvedMediaUrl) {
+            form.set('Body', `${text}\n🖼️ Pass/Poster Image: ${resolvedMediaUrl}`.slice(0, 1600));
         }
         ({ res: response, body: data } = await postForm(form));
+    }
+    // Twilio Trial / outside-24h sessions require ContentSid + ContentVariables instead of free-form Body.
+    if ((!response.ok || !data.sid) && /ContentSid Required/i.test(data.message ?? '')) {
+        const contentSid = env.TWILIO_WHATSAPP_CONTENT_SID.trim();
+        if (contentSid) {
+            const lines = text
+                .split('\n')
+                .map((l) => l.trim())
+                .filter(Boolean);
+            const var1 = lines[0]?.slice(0, 160) || 'Guest';
+            const urlMatch = text.match(/https?:\/\/\S+/);
+            const var2 = (urlMatch?.[0] || resolvedMediaUrl || lines.slice(1).join(' | ')).slice(0, 320);
+            const tplForm = new URLSearchParams();
+            tplForm.set('From', formatTwilioWhatsAppAddress(env.TWILIO_WHATSAPP_FROM));
+            tplForm.set('To', formatTwilioWhatsAppAddress(to));
+            tplForm.set('ContentSid', contentSid);
+            tplForm.set('ContentVariables', JSON.stringify({ '1': var1, '2': var2 }));
+            ({ res: response, body: data } = await postForm(tplForm));
+        }
+        else {
+            return {
+                success: false,
+                error: 'ContentSid Required: Twilio Trial requires TWILIO_WHATSAPP_CONTENT_SID (HX... template from Twilio Console -> Messaging -> Try it out) or an upgraded paid Twilio account for custom text & images.',
+            };
+        }
     }
     if (!response.ok || !data.sid) {
         return {

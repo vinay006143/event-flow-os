@@ -56,6 +56,7 @@ const envSchema = z.object({
   TWILIO_ACCOUNT_SID: z.string().default(''),
   TWILIO_AUTH_TOKEN: z.string().default(''),
   TWILIO_WHATSAPP_FROM: z.string().default('whatsapp:+14155238886'),
+  TWILIO_WHATSAPP_CONTENT_SID: z.string().default(''),
 
   EMAIL_PROVIDER_MODE: z.enum(['development', 'smtp']).default('development'),
   SMTP_HOST: z.string().default(''),

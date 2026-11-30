@@ -785,6 +785,34 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
       const retryParams = new URLSearchParams(String(captured[1].init?.body ?? ''));
       expect(retryParams.get('MediaUrl')).toBeNull();
       expect(retryParams.get('Body')).toContain('Pass/Poster Image:');
+
+      // Verify ContentSid Required fallback when TWILIO_WHATSAPP_CONTENT_SID is configured
+      env.TWILIO_WHATSAPP_CONTENT_SID = 'HXb5b62575e6e4ff6129ad7c8efe1f983e';
+      captured.length = 0;
+      let contentAttempt = 0;
+      globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+        captured.push({ url: String(url), init });
+        contentAttempt += 1;
+        if (contentAttempt === 1) {
+          return new Response(JSON.stringify({ code: 63016, message: 'ContentSid Required' }), {
+            status: 400,
+            headers: { 'Content-Type': 'application/json' },
+          });
+        }
+        return new Response(JSON.stringify({ sid: 'SMcontentTpl123', status: 'queued' }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch;
+
+      const contentLogs = await dispatchBookingTicketsNotifications(String(booking!._id));
+      expect(contentLogs[0].status).toBe('SENT');
+      expect(contentLogs[0].providerMessageId).toBe('SMcontentTpl123');
+      const contentParams = new URLSearchParams(String(captured[1].init?.body ?? ''));
+      expect(contentParams.get('ContentSid')).toBe('HXb5b62575e6e4ff6129ad7c8efe1f983e');
+      expect(contentParams.get('Body')).toBeNull();
+      expect(JSON.parse(contentParams.get('ContentVariables') ?? '{}')['1']).toContain('Namaste');
+      env.TWILIO_WHATSAPP_CONTENT_SID = '';
     } finally {
       globalThis.fetch = origFetch;
       env.WHATSAPP_PROVIDER_MODE = prevMode;

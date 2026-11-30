@@ -41,6 +41,7 @@ export declare const env: {
     TWILIO_ACCOUNT_SID: string;
     TWILIO_AUTH_TOKEN: string;
     TWILIO_WHATSAPP_FROM: string;
+    TWILIO_WHATSAPP_CONTENT_SID: string;
     EMAIL_PROVIDER_MODE: "development" | "smtp";
     SMTP_HOST: string;
     SMTP_PORT: number;
