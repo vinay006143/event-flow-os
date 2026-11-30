@@ -755,6 +755,36 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
       expect(ticketParams.get('MediaUrl')).toMatch(
         /^https:\/\/event-flow-os\.onrender\.com\/api\/v1\/tickets\/pass\/.+\/download\?format=png$/,
       );
+
+      // Verify Twilio Trial fallback when MediaUrl is rejected by trial account restrictions
+      captured.length = 0;
+      let attempt = 0;
+      globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+        captured.push({ url: String(url), init });
+        attempt += 1;
+        if (attempt === 1) {
+          return new Response(
+            JSON.stringify({
+              code: 0,
+              message:
+                'Invalid or disallowed parameters provided - trial accounts have limited parameter access, upgrade your account to unlock full functionality',
+            }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response(JSON.stringify({ sid: 'SMtrialFallback123', status: 'queued' }), {
+          status: 201,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }) as typeof fetch;
+
+      const trialFallbackLogs = await dispatchBookingTicketsNotifications(String(booking!._id));
+      expect(trialFallbackLogs[0].status).toBe('SENT');
+      expect(trialFallbackLogs[0].providerMessageId).toBe('SMtrialFallback123');
+      expect(captured.length).toBe(2);
+      const retryParams = new URLSearchParams(String(captured[1].init?.body ?? ''));
+      expect(retryParams.get('MediaUrl')).toBeNull();
+      expect(retryParams.get('Body')).toContain('Pass/Poster Image:');
     } finally {
       globalThis.fetch = origFetch;
       env.WHATSAPP_PROVIDER_MODE = prevMode;

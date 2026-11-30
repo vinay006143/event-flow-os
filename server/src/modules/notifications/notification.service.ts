@@ -222,21 +222,45 @@ async function sendViaTwilioWhatsApp(
   const basicAuth = Buffer.from(`${env.TWILIO_ACCOUNT_SID}:${env.TWILIO_AUTH_TOKEN}`).toString('base64');
   const endpoint = `${env.TWILIO_API_URL.replace(/\/+$/, '')}/Accounts/${env.TWILIO_ACCOUNT_SID}/Messages.json`;
 
-  const response = await fetch(endpoint, {
-    method: 'POST',
-    headers: {
-      Authorization: `Basic ${basicAuth}`,
-      'Content-Type': 'application/x-www-form-urlencoded',
-    },
-    body: form.toString(),
-  });
-
-  const data = (await response.json()) as {
-    sid?: string;
-    message?: string;
-    code?: number;
-    status?: string;
+  const postForm = async (payloadForm: URLSearchParams) => {
+    const res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${basicAuth}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: payloadForm.toString(),
+    });
+    const body = (await res.json()) as {
+      sid?: string;
+      message?: string;
+      code?: number;
+      status?: string;
+    };
+    return { res, body };
   };
+
+  let { res: response, body: data } = await postForm(form);
+
+  // Twilio Free Trial accounts restrict MediaUrl with "trial accounts have limited parameter access".
+  // Retry once without MediaUrl so verified Sandbox recipients still receive the Thank-You message and pass link.
+  if (
+    (!response.ok || !data.sid) &&
+    form.has('MediaUrl') &&
+    /trial accounts have limited parameter access/i.test(data.message ?? '')
+  ) {
+    const mediaUrl = form.get('MediaUrl');
+    logger.warn(
+      { to: form.get('To'), mediaUrl },
+      'Twilio Trial account rejected MediaUrl attachment; retrying as text + direct image/pass link',
+    );
+    form.delete('MediaUrl');
+    if (mediaUrl) {
+      form.set('Body', `${text}\n🖼️ Pass/Poster Image: ${mediaUrl}`.slice(0, 1600));
+    }
+    ({ res: response, body: data } = await postForm(form));
+  }
+
   if (!response.ok || !data.sid) {
     return {
       success: false,
@@ -374,9 +398,10 @@ export async function dispatchBookingTicketsNotifications(bookingId: string): Pr
   }
 
   const logs: INotificationLog[] = [];
+  const frontendBase = env.FRONTEND_URL.replace(/\/+$/, '');
   const passLinks = tickets.map(
     (t) =>
-      `${t.attendeeName} (${t.ticketId}${(t.groupSize ?? 1) > 1 ? ` • ${t.groupSize} Members` : ''}): ${env.FRONTEND_URL}/ticket/${t.secureReference}`,
+      `${t.attendeeName} (${t.ticketId}${(t.groupSize ?? 1) > 1 ? ` • ${t.groupSize} Members` : ''}): ${frontendBase}/ticket/${t.secureReference}`,
   );
 
   // WhatsApp per booking (with Thank You greeting + attached 8:14 PNG pass image + pass link)
