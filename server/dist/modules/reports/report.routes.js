@@ -20,12 +20,11 @@ router.get('/export/:type', authenticate, requireRole('admin'), async (req, res,
         let filename = `eventflow-${reportType}-${new Date().toISOString().slice(0, 10)}.csv`;
         if (reportType === 'bookings') {
             const bookings = await BookingModel.find().sort({ createdAt: -1 }).lean();
-            csv = toCsv(['BookingReference', 'Status', 'Name', 'Mobile', 'Email', 'Tickets', 'Subtotal', 'Discount', 'FinalAmount', 'Refunded', 'PromoCode', 'CreatedAt'], bookings.map((b) => [
+            csv = toCsv(['BookingReference', 'Status', 'Name', 'Phone', 'Tickets', 'Subtotal', 'Discount', 'FinalAmount', 'Refunded', 'PromoCode', 'CreatedAt'], bookings.map((b) => [
                 b.bookingReference,
                 b.status,
                 b.primaryContact.fullName,
                 b.primaryContact.mobile,
-                b.primaryContact.email,
                 b.totalTickets,
                 b.subtotalAmount,
                 b.discountAmount,
@@ -37,12 +36,10 @@ router.get('/export/:type', authenticate, requireRole('admin'), async (req, res,
         }
         else if (reportType === 'attendees') {
             const attendees = await AttendeeModel.find().sort({ createdAt: -1 }).lean();
-            csv = toCsv(['BookingReference', 'FullName', 'Age', 'Mobile', 'Email', 'Category', 'Status', 'CreatedAt'], attendees.map((a) => [
+            csv = toCsv(['BookingReference', 'FullName', 'Phone', 'Category', 'Status', 'CreatedAt'], attendees.map((a) => [
                 a.bookingReference,
                 a.fullName,
-                a.age ?? '',
                 a.mobile,
-                a.email ?? '',
                 a.ticketTypeName,
                 a.status,
                 a.createdAt.toISOString(),

@@ -28,6 +28,7 @@ const gateActionSchema = z
     qrToken: z.string().min(10).max(512).optional(),
     ticketId: z.string().min(3).optional(),
     action: z.enum(['CHECK_IN', 'CHECK_OUT']),
+    memberIds: z.array(z.string().min(1)).optional(),
     gateId: z.string().min(1),
     deviceId: z.string().optional(),
 })
@@ -38,6 +39,7 @@ router.post('/action', authenticate, requireRole('admin', 'staff'), requireStaff
             qrToken: req.body.qrToken,
             ticketId: req.body.ticketId,
             action: req.body.action,
+            memberIds: req.body.memberIds,
             gateId: req.body.gateId,
             deviceId: req.body.deviceId,
             actor: req.user,
@@ -94,9 +96,11 @@ router.get('/lookup', authenticate, requireRole('admin', 'staff'), requireStaffP
                 { bookingReference: new RegExp(q, 'i') },
                 { attendeeName: new RegExp(q, 'i') },
                 { attendeeMobile: new RegExp(q, 'i') },
+                { 'members.fullName': new RegExp(q, 'i') },
+                { 'members.mobile': new RegExp(q, 'i') },
             ],
         })
-            .select('ticketId bookingReference attendeeName attendeeMobile ticketTypeName status checkedInAt')
+            .select('ticketId bookingReference attendeeName attendeeMobile ticketTypeName status groupSize checkedInCount checkedOutCount members checkedInAt')
             .limit(15)
             .lean();
         const sanitized = tickets.map((t) => ({
@@ -108,6 +112,19 @@ router.get('/lookup', authenticate, requireRole('admin', 'staff'), requireStaffP
                 : t.attendeeMobile,
             ticketTypeName: t.ticketTypeName,
             status: t.status,
+            groupSize: t.groupSize ?? (t.members?.length || 1),
+            checkedInCount: t.checkedInCount ?? (t.status === 'CHECKED_IN' ? 1 : 0),
+            checkedOutCount: t.checkedOutCount ?? (t.status === 'CHECKED_OUT' ? 1 : 0),
+            members: (t.members ?? []).map((m) => ({
+                attendeeId: String(m.attendeeId),
+                fullName: m.fullName,
+                ticketTypeName: m.ticketTypeName,
+                checkedIn: m.checkedIn,
+                checkedOut: m.checkedOut,
+                checkedInAt: m.checkedInAt,
+                checkedOutAt: m.checkedOutAt,
+                status: m.status,
+            })),
             checkedInAt: t.checkedInAt,
         }));
         sendSuccess(res, sanitized);

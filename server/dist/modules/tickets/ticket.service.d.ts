@@ -21,7 +21,7 @@ export declare function requestMyTicketsOtp(params: {
     devOtp?: string | undefined;
     lookupKey: string;
     maskedMobile: string;
-    targetEmail: string;
+    targetEmail: string | undefined;
     expiresInMinutes: number;
 }>;
 export declare function verifyMyTicketsOtp(params: {

@@ -12,10 +12,10 @@ export interface AdminAttachmentInput {
     dataUrl?: string;
     url?: string;
 }
+export declare function dispatchRegistrationGreetingNotification(bookingId: string): Promise<INotificationLog | null>;
 export declare function dispatchBookingTicketsNotifications(bookingId: string): Promise<INotificationLog[]>;
 export declare function sendOtpNotification(params: {
     mobile: string;
-    email?: string;
     otp: string;
 }): Promise<void>;
 export declare function retryNotificationById(logId: string): Promise<INotificationLog>;
@@ -26,12 +26,10 @@ export declare function previewBroadcastRecipients(params: {
 }): Promise<{
     attendeeCount: number;
     uniqueWhatsAppCount: number;
-    uniqueEmailCount: number;
     whatsappMode: "development" | "meta_cloud";
-    emailMode: "development" | "smtp";
 }>;
 export declare function broadcastAdminAnnouncement(params: {
-    channels: Array<'WHATSAPP' | 'EMAIL'>;
+    channels?: Array<'WHATSAPP'>;
     audience: BroadcastAudience;
     ticketTypeId?: string;
     subject: string;
@@ -40,11 +38,6 @@ export declare function broadcastAdminAnnouncement(params: {
 }): Promise<{
     recipientCount: number;
     whatsapp: {
-        attempted: number;
-        sent: number;
-        failed: number;
-    };
-    email: {
         attempted: number;
         sent: number;
         failed: number;

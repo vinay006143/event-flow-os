@@ -136,6 +136,29 @@ export function StaffGatesPage() {
   );
 }
 
+interface TicketMemberScanItem {
+  attendeeId: string;
+  fullName: string;
+  ticketTypeId?: string;
+  ticketTypeName: string;
+  checkedIn: boolean;
+  checkedOut: boolean;
+  status: string;
+}
+
+interface ScannedTicketPayload {
+  ticketId: string;
+  bookingReference: string;
+  attendeeName: string;
+  ticketTypeName: string;
+  status: string;
+  groupSize?: number;
+  checkedInCount?: number;
+  checkedOutCount?: number;
+  pendingCount?: number;
+  members?: TicketMemberScanItem[];
+}
+
 export function StaffScannerPage() {
   const { data: gates } = useQuery({
     queryKey: ['staff-gates'],
@@ -152,6 +175,7 @@ export function StaffScannerPage() {
   const [scanning, setScanning] = useState(false);
   const [submittingAction, setSubmittingAction] = useState(false);
   const [selectedAction, setSelectedAction] = useState<'CHECK_IN' | 'CHECK_OUT'>('CHECK_IN');
+  const [selectedMemberIds, setSelectedMemberIds] = useState<string[]>([]);
   const [pendingScan, setPendingScan] = useState<{
     qrToken: string;
     valid: boolean;
@@ -160,17 +184,30 @@ export function StaffScannerPage() {
     canCheckIn: boolean;
     canCheckOut: boolean;
     recommendedAction: 'CHECK_IN' | 'CHECK_OUT' | null;
-    ticket?: Record<string, unknown>;
+    ticket?: ScannedTicketPayload;
   } | null>(null);
   const [lastResult, setLastResult] = useState<{
     admitted: boolean;
     result: string;
     message: string;
-    ticket?: Record<string, unknown>;
+    ticket?: ScannedTicketPayload;
   } | null>(null);
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const lastTokenRef = useRef<string>('');
+
+  const getEligibleMemberIds = (ticket: ScannedTicketPayload | undefined, action: 'CHECK_IN' | 'CHECK_OUT'): string[] => {
+    const members = ticket?.members ?? [];
+    return members
+      .filter((m) => (action === 'CHECK_OUT' ? m.checkedIn : !m.checkedIn))
+      .map((m) => m.attendeeId);
+  };
+
+  const syncSelectionForAction = (ticket: ScannedTicketPayload | undefined, action: 'CHECK_IN' | 'CHECK_OUT') => {
+    const eligible = getEligibleMemberIds(ticket, action);
+    // Auto-check when exactly 1 member is eligible (single ticket or 1 remaining late arrival)
+    setSelectedMemberIds(eligible.length === 1 ? eligible : []);
+  };
 
   useEffect(() => {
     if (!gateId && gates && gates.length > 0) {
@@ -211,11 +248,14 @@ export function StaffScannerPage() {
       });
       const data = res.data.data;
       if (data.valid) {
+        const nextAction = data.recommendedAction === 'CHECK_OUT' ? 'CHECK_OUT' : 'CHECK_IN';
         setLastResult(null);
         setPendingScan({ qrToken: cleanToken, ...data });
-        setSelectedAction(data.recommendedAction === 'CHECK_OUT' ? 'CHECK_OUT' : 'CHECK_IN');
+        setSelectedAction(nextAction);
+        syncSelectionForAction(data.ticket, nextAction);
       } else {
         setPendingScan(null);
+        setSelectedMemberIds([]);
         setLastResult({
           admitted: false,
           result: data.result,
@@ -230,21 +270,34 @@ export function StaffScannerPage() {
     }
   };
 
+  const toggleMemberSelection = (attendeeId: string) => {
+    setSelectedMemberIds((prev) =>
+      prev.includes(attendeeId) ? prev.filter((id) => id !== attendeeId) : [...prev, attendeeId],
+    );
+  };
+
   const submitAttendanceAction = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!pendingScan || !gateId || submittingAction) return;
+    const members = pendingScan.ticket?.members ?? [];
+    if (members.length > 0 && selectedMemberIds.length === 0) {
+      toast.error(`Tick at least 1 member to ${selectedAction === 'CHECK_OUT' ? 'Check Out' : 'Check In'}`);
+      return;
+    }
     setSubmittingAction(true);
     try {
       const deviceId = localStorage.getItem('efo_device_code') || undefined;
       const res = await api.post('/checkins/action', {
         qrToken: pendingScan.qrToken,
         action: selectedAction,
+        memberIds: members.length > 0 ? selectedMemberIds : undefined,
         gateId,
         deviceId,
       });
       const outcome = res.data.data;
       setLastResult(outcome);
       setPendingScan(null);
+      setSelectedMemberIds([]);
       lastTokenRef.current = '';
       if (outcome.admitted) {
         toast.success(outcome.message);
@@ -426,19 +479,109 @@ export function StaffScannerPage() {
           </div>
 
           {pendingScan.ticket && (
-            <div className="grid gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3.5 text-xs sm:grid-cols-3">
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">Attendee</div>
-                <div className="mt-0.5 font-bold text-white">{String(pendingScan.ticket.attendeeName)}</div>
+            <div className="space-y-3">
+              <div className="grid gap-2 rounded-xl border border-slate-800 bg-slate-950 p-3.5 text-xs sm:grid-cols-3">
+                <div>
+                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Pass Holder</div>
+                  <div className="mt-0.5 font-bold text-white">{pendingScan.ticket.attendeeName}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Category</div>
+                  <div className="mt-0.5 font-semibold text-amber-300">{pendingScan.ticket.ticketTypeName}</div>
+                </div>
+                <div>
+                  <div className="text-[10px] uppercase tracking-wider text-slate-400">Ticket / Booking</div>
+                  <div className="mt-0.5 font-mono text-slate-200">{pendingScan.ticket.ticketId}</div>
+                </div>
               </div>
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">Category</div>
-                <div className="mt-0.5 font-semibold text-amber-300">{String(pendingScan.ticket.ticketTypeName)}</div>
-              </div>
-              <div>
-                <div className="text-[10px] uppercase tracking-wider text-slate-400">Ticket / Booking</div>
-                <div className="mt-0.5 font-mono text-slate-200">{String(pendingScan.ticket.ticketId)}</div>
-              </div>
+
+              {(pendingScan.ticket.members?.length ?? 0) > 0 && (
+                <div className="rounded-xl border border-slate-800 bg-slate-950 p-3.5 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-bold text-white">
+                        Group Capacity: {pendingScan.ticket.groupSize ?? pendingScan.ticket.members?.length ?? 1}
+                      </span>
+                      <span className="rounded-full bg-emerald-950 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+                        Inside: {pendingScan.ticket.checkedInCount ?? 0}
+                      </span>
+                      <span className="rounded-full bg-amber-950 px-2 py-0.5 text-[11px] font-semibold text-amber-300">
+                        Pending / Late: {pendingScan.ticket.pendingCount ?? 0}
+                      </span>
+                      {(pendingScan.ticket.checkedOutCount ?? 0) > 0 && (
+                        <span className="rounded-full bg-sky-950 px-2 py-0.5 text-[11px] font-semibold text-sky-300">
+                          Out: {pendingScan.ticket.checkedOutCount}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex gap-1.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedMemberIds(getEligibleMemberIds(pendingScan.ticket, selectedAction))
+                        }
+                        className="rounded-lg border border-amber-500/40 bg-amber-950/60 px-2.5 py-1 font-semibold text-amber-200 hover:bg-amber-900/60"
+                      >
+                        Tick All Eligible ({getEligibleMemberIds(pendingScan.ticket, selectedAction).length})
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSelectedMemberIds([])}
+                        className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 font-semibold text-slate-300 hover:bg-slate-700"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {(pendingScan.ticket.members ?? []).map((m, idx) => {
+                      const isEligible =
+                        selectedAction === 'CHECK_OUT' ? m.checkedIn : !m.checkedIn;
+                      const isChecked = selectedMemberIds.includes(m.attendeeId);
+                      return (
+                        <label
+                          key={m.attendeeId}
+                          className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-xs transition ${
+                            !isEligible
+                              ? 'cursor-not-allowed border-slate-800/80 bg-slate-900/60 opacity-65'
+                              : isChecked
+                                ? 'cursor-pointer border-amber-400 bg-amber-950/50 text-white'
+                                : 'cursor-pointer border-slate-800 bg-slate-900 text-slate-200 hover:border-slate-700'
+                          }`}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <input
+                              type="checkbox"
+                              disabled={!isEligible}
+                              checked={isChecked}
+                              onChange={() => toggleMemberSelection(m.attendeeId)}
+                              className="h-4 w-4 rounded border-slate-600 bg-slate-800 text-amber-500"
+                            />
+                            <div className="min-w-0">
+                              <div className="truncate font-bold">
+                                #{idx + 1} {m.fullName}
+                              </div>
+                              <div className="truncate text-[10px] text-slate-400">{m.ticketTypeName}</div>
+                            </div>
+                          </div>
+                          <span
+                            className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                              m.checkedIn
+                                ? 'bg-emerald-500/20 text-emerald-300'
+                                : m.checkedOut
+                                  ? 'bg-sky-500/20 text-sky-300'
+                                  : 'bg-amber-500/20 text-amber-300'
+                            }`}
+                          >
+                            {m.checkedIn ? 'Checked In' : m.checkedOut ? 'Checked Out' : 'Not Arrived'}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -449,10 +592,14 @@ export function StaffScannerPage() {
               </label>
               <Select
                 value={selectedAction}
-                onChange={(e) => setSelectedAction(e.target.value as 'CHECK_IN' | 'CHECK_OUT')}
+                onChange={(e) => {
+                  const next = e.target.value as 'CHECK_IN' | 'CHECK_OUT';
+                  setSelectedAction(next);
+                  syncSelectionForAction(pendingScan.ticket, next);
+                }}
                 className="border-amber-400/50 bg-slate-800 font-semibold text-white"
               >
-                <option value="CHECK_IN">Check In (Admit Entry)</option>
+                <option value="CHECK_IN">Check In (Admit Ticked Members)</option>
                 <option value="CHECK_OUT">Check Out (Record Exit)</option>
               </Select>
             </div>
@@ -460,14 +607,15 @@ export function StaffScannerPage() {
               <Button
                 type="submit"
                 size="lg"
-                disabled={submittingAction}
+                disabled={
+                  submittingAction ||
+                  ((pendingScan.ticket?.members?.length ?? 0) > 0 && selectedMemberIds.length === 0)
+                }
                 className="flex-1 min-h-[44px]"
               >
                 {submittingAction
                   ? 'Updating...'
-                  : selectedAction === 'CHECK_OUT'
-                    ? 'Submit Check Out'
-                    : 'Submit Check In'}
+                  : `${selectedAction === 'CHECK_OUT' ? 'Submit Check Out' : 'Submit Check In'} (${selectedMemberIds.length})`}
               </Button>
               <Button
                 type="button"
@@ -475,6 +623,7 @@ export function StaffScannerPage() {
                 variant="outline"
                 onClick={() => {
                   setPendingScan(null);
+                  setSelectedMemberIds([]);
                   lastTokenRef.current = '';
                 }}
                 className="border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
@@ -628,6 +777,8 @@ export function StaffManualLookupPage() {
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Array<Record<string, unknown>>>([]);
   const [loading, setLoading] = useState(false);
+  const [expandedTicketId, setExpandedTicketId] = useState<string | null>(null);
+  const [lookupSelectedIds, setLookupSelectedIds] = useState<string[]>([]);
 
   const search = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -639,6 +790,8 @@ export function StaffManualLookupPage() {
     try {
       const res = await api.get(`/checkins/lookup?q=${encodeURIComponent(query.trim())}`);
       setResults(res.data.data);
+      setExpandedTicketId(null);
+      setLookupSelectedIds([]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Lookup failed');
     } finally {
@@ -646,7 +799,11 @@ export function StaffManualLookupPage() {
     }
   };
 
-  const submitManualAction = async (ticketId: string, action: 'CHECK_IN' | 'CHECK_OUT') => {
+  const submitManualAction = async (
+    ticketId: string,
+    action: 'CHECK_IN' | 'CHECK_OUT',
+    memberIds?: string[],
+  ) => {
     const gateId = localStorage.getItem('efo_selected_gate');
     if (!gateId) {
       toast.error('Select an assigned gate first');
@@ -656,6 +813,7 @@ export function StaffManualLookupPage() {
       const res = await api.post('/checkins/action', {
         ticketId,
         action,
+        ...(memberIds && memberIds.length > 0 ? { memberIds } : {}),
         gateId,
         deviceId: localStorage.getItem('efo_device_code') || undefined,
       });
@@ -666,6 +824,8 @@ export function StaffManualLookupPage() {
       }
       const updated = await api.get(`/checkins/lookup?q=${encodeURIComponent(query.trim())}`);
       setResults(updated.data.data);
+      setExpandedTicketId(null);
+      setLookupSelectedIds([]);
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Manual update failed');
     }
@@ -687,31 +847,117 @@ export function StaffManualLookupPage() {
       </form>
 
       <div className="space-y-3">
-        {results.map((t) => (
-          <div key={String(t.ticketId)} className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold">{String(t.attendeeName)}</span>
-                <StatusBadge status={String(t.status)} />
+        {results.map((t) => {
+          const ticketId = String(t.ticketId);
+          const groupSize = Number(t.groupSize || 1);
+          const checkedInCount = Number(t.checkedInCount || 0);
+          const members = (t.members as TicketMemberScanItem[] | undefined) ?? [];
+          const isExpanded = expandedTicketId === ticketId;
+          const canEnterAny = checkedInCount < groupSize || members.some((m) => !m.checkedIn);
+          const canExitAny = checkedInCount > 0;
+
+          return (
+            <div key={ticketId} className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold">{String(t.attendeeName)}</span>
+                    <StatusBadge status={String(t.status)} />
+                    {groupSize > 1 && (
+                      <span className="rounded-full bg-amber-950 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300">
+                        {checkedInCount}/{groupSize} Checked In
+                      </span>
+                    )}
+                  </div>
+                  <div className="mt-1 font-mono text-xs text-slate-400">
+                    {ticketId} • {String(t.bookingReference)} • {String(t.maskedMobile)}
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {members.length > 1 ? (
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setExpandedTicketId(isExpanded ? null : ticketId);
+                        setLookupSelectedIds([]);
+                      }}
+                    >
+                      {isExpanded ? 'Close Checklist' : 'Select Members'}
+                    </Button>
+                  ) : (
+                    <>
+                      {canEnterAny && (
+                        <Button size="sm" onClick={() => submitManualAction(ticketId, 'CHECK_IN')}>
+                          Check In
+                        </Button>
+                      )}
+                      {canExitAny && (
+                        <Button size="sm" variant="outline" onClick={() => submitManualAction(ticketId, 'CHECK_OUT')}>
+                          Check Out
+                        </Button>
+                      )}
+                    </>
+                  )}
+                </div>
               </div>
-              <div className="mt-1 font-mono text-xs text-slate-400">
-                {String(t.ticketId)} • {String(t.bookingReference)} • {String(t.maskedMobile)}
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {(t.status === 'ISSUED' || t.status === 'CHECKED_OUT') && (
-                <Button size="sm" onClick={() => submitManualAction(String(t.ticketId), 'CHECK_IN')}>
-                  Check In
-                </Button>
+
+              {isExpanded && members.length > 0 && (
+                <div className="space-y-3 border-t border-slate-800 pt-3">
+                  <div className="grid gap-2 sm:grid-cols-2">
+                    {members.map((m, idx) => {
+                      const ticked = lookupSelectedIds.includes(m.attendeeId);
+                      return (
+                        <label
+                          key={m.attendeeId}
+                          className={`flex cursor-pointer items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                            ticked
+                              ? 'border-amber-400 bg-amber-950/40 text-white'
+                              : 'border-slate-800 bg-slate-950 text-slate-200'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={ticked}
+                              onChange={() =>
+                                setLookupSelectedIds((prev) =>
+                                  prev.includes(m.attendeeId)
+                                    ? prev.filter((id) => id !== m.attendeeId)
+                                    : [...prev, m.attendeeId],
+                                )
+                              }
+                            />
+                            <span>#{idx + 1} {m.fullName}</span>
+                          </span>
+                          <span className={m.checkedIn ? 'text-emerald-400' : m.checkedOut ? 'text-sky-400' : 'text-amber-300'}>
+                            {m.checkedIn ? 'Inside' : m.checkedOut ? 'Checked Out' : 'Not Arrived'}
+                          </span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      disabled={lookupSelectedIds.length === 0}
+                      onClick={() => submitManualAction(ticketId, 'CHECK_IN', lookupSelectedIds)}
+                    >
+                      Check In Selected ({lookupSelectedIds.length})
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={lookupSelectedIds.length === 0}
+                      onClick={() => submitManualAction(ticketId, 'CHECK_OUT', lookupSelectedIds)}
+                    >
+                      Check Out Selected ({lookupSelectedIds.length})
+                    </Button>
+                  </div>
+                </div>
               )}
-              {t.status === 'CHECKED_IN' && (
-                <Button size="sm" variant="outline" onClick={() => submitManualAction(String(t.ticketId), 'CHECK_OUT')}>
-                  Check Out
-                </Button>
-              )}
             </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     </div>
   );

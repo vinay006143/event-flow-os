@@ -6,7 +6,7 @@ const bookingSchema = new Schema({
     primaryContact: {
         fullName: { type: String, required: true, trim: true },
         mobile: { type: String, required: true, trim: true, index: true },
-        email: { type: String, required: true, trim: true, lowercase: true, index: true },
+        email: { type: String, trim: true, lowercase: true, index: true },
     },
     items: [
         {

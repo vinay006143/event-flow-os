@@ -131,7 +131,7 @@ const eventConfigSchema = new Schema({
     },
     notifications: {
         whatsappEnabled: { type: Boolean, default: true },
-        emailEnabled: { type: Boolean, default: true },
+        emailEnabled: { type: Boolean, default: false },
         reminderOffsetsDays: { type: [Number], default: [7, 3, 1, 0] },
         whatsappTemplateName: { type: String, default: 'event_ticket_pass_v1' },
     },

@@ -84,8 +84,8 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
 
     const bookFree = await request(app).post('/api/v1/bookings').send({
       reservationId: resvFree.body.data._id,
-      primaryContact: { fullName: 'Seva Volunteer', mobile: '09876543210', email: 'seva@example.com' },
-      attendees: [{ ticketTypeId: regularTypeId, fullName: 'Seva Volunteer', age: 29, mobile: '+91 98765 43210' }],
+      primaryContact: { fullName: 'Seva Volunteer', mobile: '09876543210' },
+      attendees: [{ ticketTypeId: regularTypeId, fullName: 'Seva Volunteer', mobile: '+91 98765 43210' }],
       promoCode: 'FREEBLESS100',
       acceptedTerms: true,
     });
@@ -285,7 +285,7 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
       .set('Authorization', `Bearer ${adminToken}`);
     expect(retryRes.status).toBe(200);
 
-    // Admin Broadcast Message (WhatsApp + Email) with image attachment to confirmed attendees
+    // Admin Broadcast Message (WhatsApp only) with image attachment to confirmed attendees
     const previewRes = await request(app)
       .get('/api/v1/notifications/recipients-preview?audience=ALL_ACTIVE')
       .set('Authorization', `Bearer ${adminToken}`);
@@ -298,7 +298,7 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
       .post('/api/v1/notifications/broadcast')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
-        channels: ['WHATSAPP', 'EMAIL'],
+        channels: ['WHATSAPP'],
         audience: 'ALL_ACTIVE',
         subject: 'Gates Open Update',
         message: 'Namaste {{name}}, gates open at 4:30 PM. Keep pass {{ticketId}} ready.',
@@ -310,15 +310,16 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
       });
     expect(broadcastRes.status).toBe(200);
     expect(broadcastRes.body.data.whatsapp.sent).toBeGreaterThanOrEqual(1);
-    expect(broadcastRes.body.data.email.sent).toBeGreaterThanOrEqual(1);
+    expect(broadcastRes.body.data.email).toBeUndefined();
     expect(broadcastRes.body.data.attachment?.filename).toBe('gates-poster.png');
 
     const attachedBroadcastLogs = await NotificationLogModel.find({
       templateType: 'ANNOUNCEMENT',
+      channel: 'WHATSAPP',
       hasAttachment: true,
       attachmentName: 'gates-poster.png',
     });
-    expect(attachedBroadcastLogs.length).toBeGreaterThanOrEqual(2);
+    expect(attachedBroadcastLogs.length).toBeGreaterThanOrEqual(1);
 
     // Admin manual refund using human-readable bookingReference instead of ObjectId
     const refundByRef = await request(app)
@@ -565,5 +566,126 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
       .set('Cookie', accessCookie!.split(';')[0]!);
     expect(meByCookie.status).toBe(200);
     expect(meByCookie.body.data.user.role).toBe('admin');
+  });
+
+  it('Group Pass Workflow: 1 QR for 5 members, tick 4 arriving, late 5th member check-in & partial checkout', async () => {
+    const resv = await request(app).post('/api/v1/reservations').send({
+      items: [{ ticketTypeId: regularTypeId, quantity: 5 }],
+    });
+    expect(resv.status).toBe(201);
+
+    const book = await request(app).post('/api/v1/bookings').send({
+      reservationId: resv.body.data._id,
+      primaryContact: { fullName: 'Family Head', mobile: '9876599900' },
+      acceptedTerms: true,
+    });
+    expect(book.status).toBe(201);
+
+    // Registration automatically dispatches Thank You greeting via WhatsApp with poster image attachment
+    const regGreetingLog = await NotificationLogModel.findOne({
+      bookingId: book.body.data.booking._id,
+      templateType: 'BOOKING_CONFIRMATION',
+      channel: 'WHATSAPP',
+    });
+    expect(regGreetingLog).toBeTruthy();
+    expect(regGreetingLog?.status).toBe('SENT');
+    expect(regGreetingLog?.messagePreview).toContain('Thank you for registering');
+    expect(regGreetingLog?.hasAttachment).toBe(true);
+
+    const payInit = await request(app).post('/api/v1/payments/initiate').send({
+      bookingId: book.body.data.booking._id,
+    });
+    await request(app)
+      .post(`/api/v1/payments/dev-simulate/${payInit.body.data.merchantTransactionId}`)
+      .send({ outcome: 'COMPLETED' });
+
+    // Ticket issuance automatically sends Thank You greeting + attached 8:14 PNG ticket image on WhatsApp
+    const ticketNotifLog = await NotificationLogModel.findOne({
+      bookingId: book.body.data.booking._id,
+      templateType: 'TICKET_DELIVERY',
+      channel: 'WHATSAPP',
+    });
+    expect(ticketNotifLog).toBeTruthy();
+    expect(ticketNotifLog?.status).toBe('SENT');
+    expect(ticketNotifLog?.messagePreview).toContain('Thank you for registering');
+    expect(ticketNotifLog?.hasAttachment).toBe(true);
+    expect(ticketNotifLog?.attachmentName).toContain('-pass.png');
+
+    const statusRes = await request(app).get(
+      `/api/v1/payments/status/${payInit.body.data.merchantTransactionId}`,
+    );
+    expect(statusRes.body.data.tickets).toHaveLength(1);
+    const groupTicket = statusRes.body.data.tickets[0];
+    expect(groupTicket.groupSize).toBe(5);
+    expect(groupTicket.members).toHaveLength(5);
+
+    const inspect1 = await request(app)
+      .post('/api/v1/checkins/inspect')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({ qrToken: groupTicket.qrToken, gateId: gateAId, deviceId: 'SCAN-GATEA-01' });
+    expect(inspect1.status).toBe(200);
+    expect(inspect1.body.data.valid).toBe(true);
+    expect(inspect1.body.data.recommendedAction).toBe('CHECK_IN');
+    expect(inspect1.body.data.ticket.members).toHaveLength(5);
+
+    // 4 members tick check-in first (5th member is late/absent)
+    const firstFourIds = inspect1.body.data.ticket.members.slice(0, 4).map((m: { attendeeId: string }) => m.attendeeId);
+    const fifthId = inspect1.body.data.ticket.members[4].attendeeId;
+    const submitFour = await request(app)
+      .post('/api/v1/checkins/action')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({
+        qrToken: groupTicket.qrToken,
+        action: 'CHECK_IN',
+        memberIds: firstFourIds,
+        gateId: gateAId,
+        deviceId: 'SCAN-GATEA-01',
+      });
+    expect(submitFour.status).toBe(200);
+    expect(submitFour.body.data.admitted).toBe(true);
+    expect(submitFour.body.data.ticket.checkedInCount).toBe(4);
+    expect(submitFour.body.data.ticket.pendingCount).toBe(1);
+
+    // Late 5th member scans the exact same QR later -> inspect recommends CHECK_IN for remaining 1
+    const inspectLate = await request(app)
+      .post('/api/v1/checkins/inspect')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({ qrToken: groupTicket.qrToken, gateId: gateAId, deviceId: 'SCAN-GATEA-01' });
+    expect(inspectLate.status).toBe(200);
+    expect(inspectLate.body.data.valid).toBe(true);
+    expect(inspectLate.body.data.canCheckIn).toBe(true);
+    expect(inspectLate.body.data.recommendedAction).toBe('CHECK_IN');
+    expect(inspectLate.body.data.ticket.pendingCount).toBe(1);
+
+    const submitLate = await request(app)
+      .post('/api/v1/checkins/action')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({
+        qrToken: groupTicket.qrToken,
+        action: 'CHECK_IN',
+        memberIds: [fifthId],
+        gateId: gateAId,
+        deviceId: 'SCAN-GATEA-01',
+      });
+    expect(submitLate.status).toBe(200);
+    expect(submitLate.body.data.admitted).toBe(true);
+    expect(submitLate.body.data.ticket.checkedInCount).toBe(5);
+    expect(submitLate.body.data.ticket.pendingCount).toBe(0);
+
+    // Partial check-out of 2 members
+    const partialOut = await request(app)
+      .post('/api/v1/checkins/action')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({
+        qrToken: groupTicket.qrToken,
+        action: 'CHECK_OUT',
+        memberIds: firstFourIds.slice(0, 2),
+        gateId: gateAId,
+        deviceId: 'SCAN-GATEA-01',
+      });
+    expect(partialOut.status).toBe(200);
+    expect(partialOut.body.data.admitted).toBe(true);
+    expect(partialOut.body.data.ticket.checkedInCount).toBe(3);
+    expect(partialOut.body.data.ticket.checkedOutCount).toBe(2);
   });
 });

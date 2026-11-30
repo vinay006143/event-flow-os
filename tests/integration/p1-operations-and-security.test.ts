@@ -47,35 +47,51 @@ describe('Integration: P1 Operations, Permissions, Cancellations, Support & Emer
   });
 
   it('handles ticket cancellation, revocation, and scanner rejection for both states', async () => {
-    const resv = await request(app).post('/api/v1/reservations').send({
-      items: [{ ticketTypeId: regularTypeId, quantity: 2 }],
+    const resv1 = await request(app).post('/api/v1/reservations').send({
+      items: [{ ticketTypeId: regularTypeId, quantity: 1 }],
     });
-    const book = await request(app).post('/api/v1/bookings').send({
-      reservationId: resv.body.data._id,
-      primaryContact: { fullName: 'Cancel Test', mobile: '9876540001', email: 'cancel@example.com' },
-      attendees: [
-        { ticketTypeId: regularTypeId, fullName: 'Att One', age: 29, mobile: '9876540001' },
-        { ticketTypeId: regularTypeId, fullName: 'Att Two', age: 31, mobile: '9876540002' },
-      ],
+    const book1 = await request(app).post('/api/v1/bookings').send({
+      reservationId: resv1.body.data._id,
+      primaryContact: { fullName: 'Cancel Test', mobile: '9876540001' },
+      attendees: [{ ticketTypeId: regularTypeId, fullName: 'Att One', mobile: '9876540001' }],
       acceptedTerms: true,
     });
-    const payInit = await request(app).post('/api/v1/payments/initiate').send({
-      bookingId: book.body.data.booking._id,
+    const payInit1 = await request(app).post('/api/v1/payments/initiate').send({
+      bookingId: book1.body.data.booking._id,
     });
     await request(app)
-      .post(`/api/v1/payments/dev-simulate/${payInit.body.data.merchantTransactionId}`)
+      .post(`/api/v1/payments/dev-simulate/${payInit1.body.data.merchantTransactionId}`)
       .send({ outcome: 'COMPLETED' });
-
-    const statusRes = await request(app).get(
-      `/api/v1/payments/status/${payInit.body.data.merchantTransactionId}`,
+    const statusRes1 = await request(app).get(
+      `/api/v1/payments/status/${payInit1.body.data.merchantTransactionId}`,
     );
-    const [t1, t2] = statusRes.body.data.tickets;
+    const t1 = statusRes1.body.data.tickets[0];
+
+    const resv2 = await request(app).post('/api/v1/reservations').send({
+      items: [{ ticketTypeId: regularTypeId, quantity: 1 }],
+    });
+    const book2 = await request(app).post('/api/v1/bookings').send({
+      reservationId: resv2.body.data._id,
+      primaryContact: { fullName: 'Revoke Test', mobile: '9876540002' },
+      attendees: [{ ticketTypeId: regularTypeId, fullName: 'Att Two', mobile: '9876540002' }],
+      acceptedTerms: true,
+    });
+    const payInit2 = await request(app).post('/api/v1/payments/initiate').send({
+      bookingId: book2.body.data.booking._id,
+    });
+    await request(app)
+      .post(`/api/v1/payments/dev-simulate/${payInit2.body.data.merchantTransactionId}`)
+      .send({ outcome: 'COMPLETED' });
+    const statusRes2 = await request(app).get(
+      `/api/v1/payments/status/${payInit2.body.data.merchantTransactionId}`,
+    );
+    const t2 = statusRes2.body.data.tickets[0];
 
     // Cancel t1
     const cancelRes = await request(app)
       .post('/api/v1/refunds/cancel')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ bookingId: book.body.data.booking._id, ticketId: t1.ticketId, reason: 'Guest cannot attend' });
+      .send({ bookingId: book1.body.data.booking._id, ticketId: t1.ticketId, reason: 'Guest cannot attend' });
     expect(cancelRes.status).toBe(200);
 
     const scanCancelled = await request(app)

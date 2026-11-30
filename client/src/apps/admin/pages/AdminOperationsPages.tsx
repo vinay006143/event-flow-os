@@ -62,7 +62,7 @@ export function AdminBookingsPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex w-full flex-col gap-2 sm:max-w-xl sm:flex-row">
           <Input
-            placeholder="Search reference, name, mobile, email, ticket ID..."
+            placeholder="Search reference, name, mobile, ticket ID..."
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -122,7 +122,7 @@ export function AdminBookingsPage() {
             <div>
               <h2 className="text-lg font-bold font-mono">{detail.booking.bookingReference}</h2>
               <p className="text-xs text-stone-500">
-                {detail.booking.primaryContact.fullName} • {detail.booking.primaryContact.mobile} • {detail.booking.primaryContact.email}
+                {detail.booking.primaryContact.fullName} • {detail.booking.primaryContact.mobile}
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
@@ -187,7 +187,7 @@ export function AdminAttendeesPage() {
     queryFn: async () => (await api.get(`/attendees?search=${encodeURIComponent(search)}`)).data,
   });
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editForm, setEditForm] = useState({ fullName: '', mobile: '', age: '', email: '' });
+  const [editForm, setEditForm] = useState({ fullName: '', mobile: '' });
 
   const reissue = async (ticketDocId: string) => {
     const reason = window.prompt('Reason for ticket reissue:');
@@ -206,8 +206,6 @@ export function AdminAttendeesPage() {
     setEditForm({
       fullName: String(a.fullName || ''),
       mobile: String(a.mobile || ''),
-      age: a.age ? String(a.age) : '',
-      email: String(a.email || ''),
     });
   };
 
@@ -216,8 +214,6 @@ export function AdminAttendeesPage() {
       await api.patch(`/attendees/${id}`, {
         fullName: editForm.fullName,
         mobile: editForm.mobile,
-        age: editForm.age ? Number(editForm.age) : undefined,
-        email: editForm.email || undefined,
       });
       toast.success('Attendee updated');
       setEditingId(null);
@@ -240,11 +236,9 @@ export function AdminAttendeesPage() {
             <h3 className="text-sm font-bold">Edit Attendee Details</h3>
             <Button size="sm" variant="outline" onClick={() => setEditingId(null)}>Cancel</Button>
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Input required placeholder="Full Name" value={editForm.fullName} onChange={(e) => setEditForm((f) => ({ ...f, fullName: e.target.value }))} />
-            <Input required placeholder="Mobile" value={editForm.mobile} onChange={(e) => setEditForm((f) => ({ ...f, mobile: e.target.value }))} />
-            <Input type="number" min="1" max="120" placeholder="Age" value={editForm.age} onChange={(e) => setEditForm((f) => ({ ...f, age: e.target.value }))} />
-            <Input type="email" placeholder="Email (optional)" value={editForm.email} onChange={(e) => setEditForm((f) => ({ ...f, email: e.target.value }))} />
+            <Input required placeholder="Phone Number (WhatsApp)" value={editForm.mobile} onChange={(e) => setEditForm((f) => ({ ...f, mobile: e.target.value }))} />
           </div>
           <Button size="sm" onClick={() => saveEdit(editingId)}>Save Attendee</Button>
         </Card>

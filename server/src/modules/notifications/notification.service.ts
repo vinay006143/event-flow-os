@@ -1,4 +1,6 @@
-import nodemailer from 'nodemailer';
+import fs from 'fs/promises';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { NotificationLogModel, type INotificationLog } from './notification.model.js';
@@ -8,6 +10,29 @@ import { renderTicketPng } from '../tickets/ticket.renderer.js';
 import { AttendeeModel } from '../attendees/attendee.model.js';
 import { getOrCreateEventConfig } from '../event/event.service.js';
 import { BadRequestError, NotFoundError } from '../../utils/errors.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+let cachedWelcomePosterBuffer: Buffer | null | undefined;
+
+async function getWelcomePosterBuffer(): Promise<Buffer | null> {
+  if (cachedWelcomePosterBuffer !== undefined) return cachedWelcomePosterBuffer;
+  const candidates = [
+    path.resolve(process.cwd(), 'client/public/assets/event/poster-hero.jpg'),
+    path.resolve(process.cwd(), '../client/public/assets/event/poster-hero.jpg'),
+    path.resolve(__dirname, '../../../../client/public/assets/event/poster-hero.jpg'),
+  ];
+  for (const filePath of candidates) {
+    try {
+      const buf = await fs.readFile(filePath);
+      cachedWelcomePosterBuffer = buf;
+      return buf;
+    } catch {
+      // try next path
+    }
+  }
+  cachedWelcomePosterBuffer = null;
+  return null;
+}
 
 interface SendResult {
   success: boolean;
@@ -205,65 +230,6 @@ async function sendViaWhatsAppAdapter(
   return { success: true, providerMessageId: `dev-wa-${Date.now()}` };
 }
 
-async function sendViaEmailAdapter(
-  to: string,
-  subject: string,
-  html: string,
-  attachments: NotificationAttachment[] = [],
-): Promise<SendResult> {
-  const mailAttachments: NonNullable<nodemailer.SendMailOptions['attachments']> = [];
-  for (const a of attachments) {
-    if (a.buffer) {
-      mailAttachments.push({
-        filename: a.filename,
-        content: a.buffer,
-        contentType: a.mimeType,
-        ...(a.cid ? { cid: a.cid } : {}),
-      });
-    } else if (a.url) {
-      mailAttachments.push({
-        filename: a.filename,
-        path: a.url,
-        contentType: a.mimeType,
-        ...(a.cid ? { cid: a.cid } : {}),
-      });
-    }
-  }
-
-  if (env.EMAIL_PROVIDER_MODE === 'smtp' && env.SMTP_HOST && env.SMTP_USER) {
-    const transporter = nodemailer.createTransport({
-      host: env.SMTP_HOST,
-      port: env.SMTP_PORT,
-      secure: env.SMTP_SECURE,
-      auth: { user: env.SMTP_USER, pass: env.SMTP_PASS },
-    });
-    const info = await transporter.sendMail({
-      from: env.EMAIL_FROM,
-      to,
-      subject,
-      html,
-      attachments: mailAttachments.length > 0 ? mailAttachments : undefined,
-    });
-    return { success: true, providerMessageId: info.messageId };
-  }
-
-  logger.info(
-    {
-      to,
-      subject,
-      attachmentCount: mailAttachments.length,
-      attachments: attachments.map((a) => ({
-        filename: a.filename,
-        mimeType: a.mimeType,
-        bytes: a.buffer?.length ?? 0,
-        url: a.url,
-      })),
-    },
-    '[DEV EMAIL ADAPTER] Email dispatched',
-  );
-  return { success: true, providerMessageId: `dev-email-${Date.now()}` };
-}
-
 async function deliverNotification(
   log: INotificationLog,
   fullBody: string,
@@ -271,10 +237,14 @@ async function deliverNotification(
 ): Promise<INotificationLog> {
   log.attempts += 1;
   try {
-    const res =
-      log.channel === 'WHATSAPP'
-        ? await sendViaWhatsAppAdapter(log.recipient, fullBody, attachments)
-        : await sendViaEmailAdapter(log.recipient, log.subject ?? 'EventFlow OS Notification', fullBody, attachments);
+    if (log.channel !== 'WHATSAPP') {
+      log.status = 'FAILED';
+      log.lastError = 'Email notifications are disabled; use WhatsApp delivery.';
+      await log.save();
+      return log;
+    }
+
+    const res = await sendViaWhatsAppAdapter(log.recipient, fullBody, attachments);
 
     if (res.success) {
       log.status = 'SENT';
@@ -293,26 +263,64 @@ async function deliverNotification(
   return log;
 }
 
+export async function dispatchRegistrationGreetingNotification(bookingId: string): Promise<INotificationLog | null> {
+  const booking = await BookingModel.findById(bookingId);
+  if (!booking) return null;
+  const event = await getOrCreateEventConfig();
+
+  if (!booking.whatsappOptIn || !event.notifications.whatsappEnabled || !booking.primaryContact.mobile) {
+    return null;
+  }
+
+  const posterBuf = await getWelcomePosterBuffer();
+  const attachments: NotificationAttachment[] = posterBuf
+    ? [
+        {
+          filename: 'night-of-devotion-welcome.jpg',
+          mimeType: 'image/jpeg',
+          buffer: posterBuf,
+        },
+      ]
+    : [];
+
+  const waText = [
+    `🙏 Namaste ${booking.primaryContact.fullName},`,
+    `Thank you for registering for *${event.name}* (${event.subtitle})!`,
+    `Booking Reference: ${booking.bookingReference} • Group Capacity: ${booking.totalTickets} Member(s)`,
+    `Your official 8:14 Group QR Ticket Pass image will be sent here as soon as payment is verified.`,
+    `📍 ${event.venue.name}, ${event.venue.city}`,
+  ].join('\n');
+
+  const waLog = await NotificationLogModel.create({
+    bookingId: booking._id,
+    bookingReference: booking.bookingReference,
+    channel: 'WHATSAPP',
+    templateType: 'BOOKING_CONFIRMATION',
+    recipient: booking.primaryContact.mobile,
+    subject: `Thank you for registering — ${event.name}`,
+    messagePreview: waText.slice(0, 1000),
+    status: 'QUEUED',
+    providerMode: env.WHATSAPP_PROVIDER_MODE,
+    ...buildAttachmentLogMeta(attachments),
+  });
+
+  return deliverNotification(waLog, waText, attachments);
+}
+
 export async function dispatchBookingTicketsNotifications(bookingId: string): Promise<INotificationLog[]> {
   const booking = await BookingModel.findById(bookingId);
   if (!booking) throw new NotFoundError('Booking not found');
   const tickets = await TicketModel.find({ bookingId: booking._id, status: 'ISSUED' });
   const event = await getOrCreateEventConfig();
 
-  const attendeeDocs = await AttendeeModel.find({ _id: { $in: tickets.map((t) => t.attendeeId) } })
-    .select('age')
-    .lean();
-  const ageByAttendeeId = new Map(attendeeDocs.map((a) => [String(a._id), a.age]));
-
   const ticketAttachments: NotificationAttachment[] = [];
-  for (const [i, t] of tickets.entries()) {
+  for (const t of tickets) {
     try {
-      const png = await renderTicketPng(t, event, ageByAttendeeId.get(String(t.attendeeId)));
+      const png = await renderTicketPng(t, event);
       ticketAttachments.push({
         filename: `${t.ticketId}-pass.png`,
         mimeType: 'image/png',
         buffer: png,
-        cid: `ticket-pass-${i}@eventflow`,
       });
     } catch (err) {
       logger.warn({ ticketId: t.ticketId, err }, 'Could not render ticket PNG attachment; falling back to link only');
@@ -321,27 +329,32 @@ export async function dispatchBookingTicketsNotifications(bookingId: string): Pr
 
   const logs: INotificationLog[] = [];
   const passLinks = tickets.map(
-    (t) => `${t.attendeeName} (${t.ticketId}): ${env.FRONTEND_URL}/ticket/${t.secureReference}`,
+    (t) =>
+      `${t.attendeeName} (${t.ticketId}${(t.groupSize ?? 1) > 1 ? ` • ${t.groupSize} Members` : ''}): ${env.FRONTEND_URL}/ticket/${t.secureReference}`,
   );
 
-  // WhatsApp per booking (with pass image attachment + individual pass links)
-  if (booking.whatsappOptIn && event.notifications.whatsappEnabled) {
+  // WhatsApp per booking (with Thank You greeting + attached 8:14 PNG pass image + pass link)
+  if (booking.whatsappOptIn && event.notifications.whatsappEnabled && booking.primaryContact.mobile) {
     const waText = [
-      `Namaste ${booking.primaryContact.fullName},`,
-      `Your booking ${booking.bookingReference} for ${event.name} (${event.subtitle}) is confirmed!`,
-      `Venue: ${event.venue.name}, ${event.venue.city}`,
-      `Individual Passes:`,
+      `🙏 Namaste ${booking.primaryContact.fullName},`,
+      `Thank you for registering for *${event.name}* (${event.subtitle})!`,
+      `Your booking ${booking.bookingReference} (${booking.totalTickets} member(s)) is confirmed and your official QR Ticket Pass image is attached.`,
+      `📍 Venue: ${event.venue.name}, ${event.venue.city}`,
+      `🎟️ Ticket Pass:`,
       ...passLinks,
+      `We look forward to welcoming you! ✨`,
     ].join('\n');
 
     const waAttachments = ticketAttachments.slice(0, 1);
     const waLog = await NotificationLogModel.create({
       bookingId: booking._id,
       bookingReference: booking.bookingReference,
+      ticketId: tickets[0]?.ticketId,
       channel: 'WHATSAPP',
       templateType: 'TICKET_DELIVERY',
       recipient: booking.primaryContact.mobile,
-      messagePreview: waText.slice(0, 280),
+      subject: `Thank you & Ticket Pass — ${booking.bookingReference}`,
+      messagePreview: waText.slice(0, 1000),
       status: 'QUEUED',
       providerMode: env.WHATSAPP_PROVIDER_MODE,
       ...buildAttachmentLogMeta(waAttachments),
@@ -349,53 +362,11 @@ export async function dispatchBookingTicketsNotifications(bookingId: string): Pr
     logs.push(await deliverNotification(waLog, waText, waAttachments));
   }
 
-  // Email confirmation with embedded + attached 8:14 PNG passes
-  if (event.notifications.emailEnabled && booking.primaryContact.email) {
-    const subject = `Your Tickets for ${event.name} — ${booking.bookingReference}`;
-    const inlinePassHtml = ticketAttachments
-      .map(
-        (att, idx) =>
-          `<div style="margin:12px 0;"><p style="margin:0 0 6px;font-size:12px;color:#57534e;">Pass ${idx + 1}: ${escapeHtmlText(att.filename)}</p><img src="cid:${att.cid}" alt="${escapeHtmlText(att.filename)}" style="max-width:320px;width:100%;border-radius:12px;border:1px solid #e7e5e4;" /></div>`,
-      )
-      .join('');
-
-    const html = `
-      <h2>${escapeHtmlText(event.name)} — ${escapeHtmlText(event.subtitle)}</h2>
-      <p>Namaste ${escapeHtmlText(booking.primaryContact.fullName)},</p>
-      <p>Your booking <strong>${escapeHtmlText(booking.bookingReference)}</strong> (${tickets.length} ticket(s)) is confirmed. Your high-resolution ticket pass image(s) are attached to this email.</p>
-      <ul>
-        ${tickets
-          .map(
-            (t) =>
-              `<li><strong>${escapeHtmlText(t.attendeeName)}</strong> — ${escapeHtmlText(t.ticketTypeName)} (${escapeHtmlText(t.ticketId)}) — <a href="${env.FRONTEND_URL}/ticket/${t.secureReference}">View & Download Pass</a></li>`,
-          )
-          .join('')}
-      </ul>
-      ${inlinePassHtml}
-      <p>Venue: ${escapeHtmlText(event.venue.name)}, ${escapeHtmlText(event.venue.address)}</p>
-    `;
-
-    const emailLog = await NotificationLogModel.create({
-      bookingId: booking._id,
-      bookingReference: booking.bookingReference,
-      channel: 'EMAIL',
-      templateType: 'TICKET_DELIVERY',
-      recipient: booking.primaryContact.email,
-      subject,
-      messagePreview: `${tickets.length} individual ticket(s) sent for ${booking.bookingReference}`,
-      status: 'QUEUED',
-      providerMode: env.EMAIL_PROVIDER_MODE,
-      ...buildAttachmentLogMeta(ticketAttachments),
-    });
-    logs.push(await deliverNotification(emailLog, html, ticketAttachments));
-  }
-
   return logs;
 }
 
 export async function sendOtpNotification(params: {
   mobile: string;
-  email?: string;
   otp: string;
 }): Promise<void> {
   const text = `Your EventFlow OS verification OTP is ${params.otp}. Valid for ${env.OTP_EXPIRES_MINUTES} minutes. Do not share it with anyone.`;
@@ -409,19 +380,6 @@ export async function sendOtpNotification(params: {
     providerMode: env.WHATSAPP_PROVIDER_MODE,
   });
   await deliverNotification(waLog, text);
-
-  if (params.email) {
-    const emailLog = await NotificationLogModel.create({
-      channel: 'EMAIL',
-      templateType: 'OTP',
-      recipient: params.email,
-      subject: 'EventFlow OS — Ticket Retrieval OTP',
-      messagePreview: 'Verification OTP dispatched via email',
-      status: 'QUEUED',
-      providerMode: env.EMAIL_PROVIDER_MODE,
-    });
-    await deliverNotification(emailLog, `<p>${text}</p>`);
-  }
 }
 
 export async function retryNotificationById(logId: string): Promise<INotificationLog> {
@@ -441,19 +399,10 @@ export type BroadcastAudience = 'ALL_ACTIVE' | 'CHECKED_IN' | 'NOT_CHECKED_IN' |
 interface ResolvedBroadcastRecipient {
   attendeeName: string;
   mobile: string;
-  email?: string;
   ticketId: string;
   bookingId: string;
   bookingReference: string;
   ticketTypeName: string;
-}
-
-function escapeHtmlText(text: string): string {
-  return text
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 }
 
 function personalizeMessage(template: string, recipient: ResolvedBroadcastRecipient): string {
@@ -485,7 +434,7 @@ async function resolveBroadcastRecipients(params: {
 
   const [attendees, bookings] = await Promise.all([
     AttendeeModel.find({ _id: { $in: tickets.map((t) => t.attendeeId) }, status: 'ACTIVE' })
-      .select('fullName mobile email')
+      .select('fullName mobile')
       .lean(),
     BookingModel.find({ _id: { $in: tickets.map((t) => t.bookingId) }, status: 'PAID' })
       .select('primaryContact')
@@ -502,13 +451,11 @@ async function resolveBroadcastRecipients(params: {
     if (!bk) continue;
 
     const mobile = (att?.mobile || t.attendeeMobile || bk.primaryContact?.mobile || '').trim();
-    const email = (att?.email || bk.primaryContact?.email || '').trim().toLowerCase() || undefined;
-    if (!mobile && !email) continue;
+    if (!mobile) continue;
 
     resolved.push({
       attendeeName: att?.fullName || t.attendeeName,
       mobile,
-      email,
       ticketId: t.ticketId,
       bookingId: String(t.bookingId),
       bookingReference: t.bookingReference,
@@ -525,39 +472,25 @@ export async function previewBroadcastRecipients(params: {
 }) {
   const list = await resolveBroadcastRecipients(params);
   const uniquePhones = new Set(list.map((r) => r.mobile.replace(/[^0-9]/g, '')).filter(Boolean));
-  const uniqueEmails = new Set(list.map((r) => r.email).filter(Boolean));
 
   return {
     attendeeCount: list.length,
     uniqueWhatsAppCount: uniquePhones.size,
-    uniqueEmailCount: uniqueEmails.size,
     whatsappMode: env.WHATSAPP_PROVIDER_MODE,
-    emailMode: env.EMAIL_PROVIDER_MODE,
   };
 }
 
 export async function broadcastAdminAnnouncement(params: {
-  channels: Array<'WHATSAPP' | 'EMAIL'>;
+  channels?: Array<'WHATSAPP'>;
   audience: BroadcastAudience;
   ticketTypeId?: string;
   subject: string;
   message: string;
   attachment?: AdminAttachmentInput;
 }) {
-  if (!params.channels.length) {
-    throw new BadRequestError('Select at least one delivery channel (WhatsApp or Email)');
-  }
-
   const parsedAttachment = parseAdminImageAttachment(params.attachment);
-  const emailAttachment: NotificationAttachment | undefined = parsedAttachment
-    ? {
-        ...parsedAttachment,
-        cid: parsedAttachment.buffer ? 'broadcast-image@eventflow' : undefined,
-      }
-    : undefined;
   const waAttachments = parsedAttachment ? [parsedAttachment] : [];
-  const emailAttachments = emailAttachment ? [emailAttachment] : [];
-  const logAttachmentMeta = buildAttachmentLogMeta(parsedAttachment ? [parsedAttachment] : []);
+  const logAttachmentMeta = buildAttachmentLogMeta(waAttachments);
 
   const recipients = await resolveBroadcastRecipients({
     audience: params.audience,
@@ -569,16 +502,11 @@ export async function broadcastAdminAnnouncement(params: {
   }
 
   const event = await getOrCreateEventConfig();
-  const wantWa = params.channels.includes('WHATSAPP');
-  const wantEmail = params.channels.includes('EMAIL');
-
   const seenPhones = new Set<string>();
-  const seenEmails = new Set<string>();
 
   const stats = {
     recipientCount: recipients.length,
     whatsapp: { attempted: 0, sent: 0, failed: 0 },
-    email: { attempted: 0, sent: 0, failed: 0 },
     attachment: parsedAttachment
       ? {
           filename: parsedAttachment.filename,
@@ -591,72 +519,29 @@ export async function broadcastAdminAnnouncement(params: {
 
   for (const r of recipients) {
     const personalized = personalizeMessage(params.message, r);
-
-    if (wantWa && r.mobile) {
-      const phoneKey = r.mobile.replace(/[^0-9]/g, '') || r.mobile;
-      if (!seenPhones.has(phoneKey)) {
-        seenPhones.add(phoneKey);
-        stats.whatsapp.attempted += 1;
-        const waText = params.subject
-          ? `*${params.subject}*\n\n${personalized}\n\n— ${event.name}`
-          : `${personalized}\n\n— ${event.name}`;
-        const log = await NotificationLogModel.create({
-          bookingId: r.bookingId,
-          bookingReference: r.bookingReference,
-          ticketId: r.ticketId,
-          channel: 'WHATSAPP',
-          templateType: 'ANNOUNCEMENT',
-          recipient: r.mobile,
-          subject: params.subject,
-          messagePreview: waText.slice(0, 1000),
-          status: 'QUEUED',
-          providerMode: env.WHATSAPP_PROVIDER_MODE,
-          ...logAttachmentMeta,
-        });
-        const out = await deliverNotification(log, waText, waAttachments);
-        if (out.status === 'SENT') stats.whatsapp.sent += 1;
-        else stats.whatsapp.failed += 1;
-      }
-    }
-
-    if (wantEmail && r.email) {
-      if (!seenEmails.has(r.email)) {
-        seenEmails.add(r.email);
-        stats.email.attempted += 1;
-        const safeBodyHtml = escapeHtmlText(personalized).replace(/\n/g, '<br/>');
-        const imageBlockHtml = emailAttachment
-          ? `<div style="margin:16px 0;"><img src="${
-              emailAttachment.cid ? `cid:${emailAttachment.cid}` : escapeHtmlText(emailAttachment.url || '')
-            }" alt="${escapeHtmlText(emailAttachment.filename)}" style="max-width:100%;height:auto;border-radius:10px;border:1px solid #e7e5e4;display:block;" /></div>`
-          : '';
-        const html = `
-          <div style="font-family:Arial,sans-serif;max-width:600px;margin:0 auto;padding:20px;border:1px solid #e7e5e4;border-radius:12px;">
-            <h2 style="margin:0 0 8px;color:#06102b;">${escapeHtmlText(event.name)} — ${escapeHtmlText(event.subtitle)}</h2>
-            <p style="margin:0 0 16px;color:#b45309;font-weight:bold;">${escapeHtmlText(params.subject)}</p>
-            ${imageBlockHtml}
-            <div style="line-height:1.6;color:#1c1917;">${safeBodyHtml}</div>
-            <hr style="margin:20px 0;border:none;border-top:1px solid #e7e5e4;" />
-            <p style="margin:0;font-size:12px;color:#78716c;">Venue: ${escapeHtmlText(event.venue.name)}, ${escapeHtmlText(event.venue.city)} • Support: ${escapeHtmlText(event.contact.phone)}</p>
-          </div>
-        `;
-        const log = await NotificationLogModel.create({
-          bookingId: r.bookingId,
-          bookingReference: r.bookingReference,
-          ticketId: r.ticketId,
-          channel: 'EMAIL',
-          templateType: 'ANNOUNCEMENT',
-          recipient: r.email,
-          subject: params.subject,
-          messagePreview: personalized.slice(0, 1000),
-          status: 'QUEUED',
-          providerMode: env.EMAIL_PROVIDER_MODE,
-          ...logAttachmentMeta,
-        });
-        const out = await deliverNotification(log, html, emailAttachments);
-        if (out.status === 'SENT') stats.email.sent += 1;
-        else stats.email.failed += 1;
-      }
-    }
+    const phoneKey = r.mobile.replace(/[^0-9]/g, '') || r.mobile;
+    if (seenPhones.has(phoneKey)) continue;
+    seenPhones.add(phoneKey);
+    stats.whatsapp.attempted += 1;
+    const waText = params.subject
+      ? `*${params.subject}*\n\n${personalized}\n\n— ${event.name}`
+      : `${personalized}\n\n— ${event.name}`;
+    const log = await NotificationLogModel.create({
+      bookingId: r.bookingId,
+      bookingReference: r.bookingReference,
+      ticketId: r.ticketId,
+      channel: 'WHATSAPP',
+      templateType: 'ANNOUNCEMENT',
+      recipient: r.mobile,
+      subject: params.subject,
+      messagePreview: waText.slice(0, 1000),
+      status: 'QUEUED',
+      providerMode: env.WHATSAPP_PROVIDER_MODE,
+      ...logAttachmentMeta,
+    });
+    const out = await deliverNotification(log, waText, waAttachments);
+    if (out.status === 'SENT') stats.whatsapp.sent += 1;
+    else stats.whatsapp.failed += 1;
   }
 
   return stats;

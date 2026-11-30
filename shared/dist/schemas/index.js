@@ -54,9 +54,9 @@ export const createBookingSchema = z.object({
     primaryContact: z.object({
         fullName: z.string().trim().min(2, 'Primary contact name must be at least 2 characters').max(120),
         mobile: mobileFieldSchema,
-        email: z.string().trim().email('Enter a valid primary contact email'),
+        email: z.string().trim().email('Enter a valid primary contact email').optional().or(z.literal('')),
     }),
-    attendees: z.array(attendeeInputSchema).min(1),
+    attendees: z.array(attendeeInputSchema).min(1).optional(),
     promoCode: z
         .string()
         .trim()

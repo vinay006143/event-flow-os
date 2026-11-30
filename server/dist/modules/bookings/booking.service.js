@@ -8,6 +8,8 @@ import { consumePromoCodeAtomically, validateAndCalculatePromo, } from '../promo
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/errors.js';
 import { generateBookingReference, randomToken, sha256 } from '../../utils/crypto.js';
 import { recordAudit } from '../audit/audit.service.js';
+import { dispatchRegistrationGreetingNotification } from '../notifications/notification.service.js';
+import { logger } from '../../config/logger.js';
 export async function transitionBookingStatus(bookingId, toStatus, options) {
     const booking = await BookingModel.findById(bookingId);
     if (!booking)
@@ -58,9 +60,29 @@ export async function createBookingFromReservation(input, req) {
     if (reservation.expiresAt <= new Date()) {
         throw new BadRequestError('Your ticket reservation has expired. Please select tickets again.', 'RESERVATION_EXPIRED');
     }
+    // Build group member slots from primaryContact when explicit per-attendee details are omitted
+    const effectiveAttendees = input.attendees && input.attendees.length > 0
+        ? input.attendees
+        : (() => {
+            const generated = [];
+            let memberNum = 1;
+            for (const item of reservation.items) {
+                for (let q = 0; q < item.quantity; q++) {
+                    generated.push({
+                        ticketTypeId: String(item.ticketTypeId),
+                        fullName: memberNum === 1
+                            ? input.primaryContact.fullName
+                            : `${input.primaryContact.fullName} — Member ${memberNum}`,
+                        mobile: input.primaryContact.mobile,
+                    });
+                    memberNum += 1;
+                }
+            }
+            return generated;
+        })();
     // Verify attendee counts match reserved ticket categories exactly
-    if (input.attendees.length !== reservation.totalQuantity) {
-        throw new BadRequestError(`Expected ${reservation.totalQuantity} attendee records, received ${input.attendees.length}`, 'ATTENDEE_COUNT_MISMATCH');
+    if (effectiveAttendees.length !== reservation.totalQuantity) {
+        throw new BadRequestError(`Expected ${reservation.totalQuantity} attendee records, received ${effectiveAttendees.length}`, 'ATTENDEE_COUNT_MISMATCH');
     }
     const reservedByType = new Map();
     for (const item of reservation.items) {
@@ -72,7 +94,7 @@ export async function createBookingFromReservation(input, req) {
         });
     }
     const providedCountByType = new Map();
-    for (const att of input.attendees) {
+    for (const att of effectiveAttendees) {
         providedCountByType.set(att.ticketTypeId, (providedCountByType.get(att.ticketTypeId) ?? 0) + 1);
     }
     for (const [ttId, meta] of reservedByType.entries()) {
@@ -80,10 +102,10 @@ export async function createBookingFromReservation(input, req) {
             throw new BadRequestError(`Attendee allocation mismatch for ${meta.name}`, 'ATTENDEE_CATEGORY_MISMATCH');
         }
     }
-    // Validate dynamic registration fields per attendee
+    // Validate dynamic registration fields per attendee (when custom fields or explicit attendees exist)
     const enabledFields = eventConfig.registrationFields.filter((f) => f.enabled);
-    for (let idx = 0; idx < input.attendees.length; idx++) {
-        const att = input.attendees[idx];
+    for (let idx = 0; idx < effectiveAttendees.length; idx++) {
+        const att = effectiveAttendees[idx];
         for (const field of enabledFields) {
             if (field.categoryRestrictions &&
                 field.categoryRestrictions.length > 0 &&
@@ -162,7 +184,7 @@ export async function createBookingFromReservation(input, req) {
                 code: appliedPromoCode,
                 bookingId: String(booking._id),
                 userMobile: input.primaryContact.mobile,
-                userEmail: input.primaryContact.email,
+                userEmail: input.primaryContact.email || undefined,
                 discountApplied: discountAmount,
             });
         }
@@ -171,7 +193,7 @@ export async function createBookingFromReservation(input, req) {
             throw err;
         }
     }
-    const attendeeDocs = input.attendees.map((att, index) => {
+    const attendeeDocs = effectiveAttendees.map((att, index) => {
         const meta = reservedByType.get(att.ticketTypeId);
         return {
             bookingId: booking._id,
@@ -183,7 +205,7 @@ export async function createBookingFromReservation(input, req) {
             fullName: att.fullName,
             age: att.age,
             mobile: att.mobile,
-            email: att.email || input.primaryContact.email,
+            email: att.email || input.primaryContact.email || undefined,
             customFields: att.customFields ?? {},
             status: 'ACTIVE',
         };
@@ -198,6 +220,13 @@ export async function createBookingFromReservation(input, req) {
         req,
         metadata: { totalTickets: booking.totalTickets, finalAmount: booking.finalAmount },
     });
+    // Automatically dispatch WhatsApp Thank-You greeting with event welcome poster attachment
+    try {
+        await dispatchRegistrationGreetingNotification(String(booking._id));
+    }
+    catch (notifErr) {
+        logger.warn({ err: notifErr, bookingId: booking._id }, 'Registration greeting notification failed');
+    }
     return { booking, attendees, retrievalToken };
 }
 export async function finalizeReservationToSold(booking) {

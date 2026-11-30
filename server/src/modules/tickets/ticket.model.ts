@@ -1,6 +1,19 @@
 import mongoose, { Schema, type Document } from 'mongoose';
 import { TICKET_STATUSES, type TicketStatus } from '@eventflow/shared';
 
+export interface ITicketMember {
+  attendeeId: mongoose.Types.ObjectId;
+  fullName: string;
+  mobile: string;
+  ticketTypeId: mongoose.Types.ObjectId;
+  ticketTypeName: string;
+  checkedIn: boolean;
+  checkedOut: boolean;
+  checkedInAt?: Date;
+  checkedOutAt?: Date;
+  status: 'ACTIVE' | 'CANCELLED' | 'REFUNDED';
+}
+
 export interface ITicket extends Document {
   ticketId: string;
   secureReference: string;
@@ -8,11 +21,16 @@ export interface ITicket extends Document {
   bookingReference: string;
   attendeeId: mongoose.Types.ObjectId;
   ticketTypeId: mongoose.Types.ObjectId;
+  ticketTypeIds?: mongoose.Types.ObjectId[];
   ticketTypeName: string;
   ticketTypeCode: string;
   eventCode: string;
   attendeeName: string;
   attendeeMobile: string;
+  groupSize: number;
+  checkedInCount: number;
+  checkedOutCount: number;
+  members: ITicketMember[];
   qrToken: string;
   qrTokenHash: string;
   status: TicketStatus;
@@ -31,6 +49,22 @@ export interface ITicket extends Document {
   updatedAt: Date;
 }
 
+const ticketMemberSchema = new Schema<ITicketMember>(
+  {
+    attendeeId: { type: Schema.Types.ObjectId, ref: 'Attendee', required: true },
+    fullName: { type: String, required: true, trim: true },
+    mobile: { type: String, required: true, trim: true },
+    ticketTypeId: { type: Schema.Types.ObjectId, ref: 'TicketType', required: true },
+    ticketTypeName: { type: String, required: true },
+    checkedIn: { type: Boolean, default: false },
+    checkedOut: { type: Boolean, default: false },
+    checkedInAt: { type: Date },
+    checkedOutAt: { type: Date },
+    status: { type: String, enum: ['ACTIVE', 'CANCELLED', 'REFUNDED'], default: 'ACTIVE' },
+  },
+  { _id: false },
+);
+
 const ticketSchema = new Schema<ITicket>(
   {
     ticketId: { type: String, required: true, unique: true },
@@ -39,11 +73,16 @@ const ticketSchema = new Schema<ITicket>(
     bookingReference: { type: String, required: true, index: true },
     attendeeId: { type: Schema.Types.ObjectId, ref: 'Attendee', required: true, index: true },
     ticketTypeId: { type: Schema.Types.ObjectId, ref: 'TicketType', required: true },
+    ticketTypeIds: [{ type: Schema.Types.ObjectId, ref: 'TicketType' }],
     ticketTypeName: { type: String, required: true },
     ticketTypeCode: { type: String, required: true },
     eventCode: { type: String, required: true },
     attendeeName: { type: String, required: true, index: true },
     attendeeMobile: { type: String, required: true, index: true },
+    groupSize: { type: Number, default: 1, min: 1 },
+    checkedInCount: { type: Number, default: 0, min: 0 },
+    checkedOutCount: { type: Number, default: 0, min: 0 },
+    members: { type: [ticketMemberSchema], default: [] },
     qrToken: { type: String, required: true },
     qrTokenHash: { type: String, required: true, unique: true },
     status: { type: String, enum: TICKET_STATUSES, default: 'ISSUED', index: true },

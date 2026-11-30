@@ -6,6 +6,77 @@ import { getOrCreateEventConfig } from '../event/event.service.js';
 import { verifyQrTokenFormat } from '../../utils/crypto.js';
 import { ForbiddenError, NotFoundError } from '../../utils/errors.js';
 import { recordAudit } from '../audit/audit.service.js';
+function getEffectiveMembers(ticket) {
+    if (ticket.members && ticket.members.length > 0) {
+        return ticket.members.map((m) => ({
+            attendeeId: m.attendeeId,
+            fullName: m.fullName,
+            mobile: m.mobile,
+            ticketTypeId: m.ticketTypeId,
+            ticketTypeName: m.ticketTypeName,
+            checkedIn: Boolean(m.checkedIn),
+            checkedOut: Boolean(m.checkedOut),
+            checkedInAt: m.checkedInAt,
+            checkedOutAt: m.checkedOutAt,
+            status: m.status ?? 'ACTIVE',
+        }));
+    }
+    return [
+        {
+            attendeeId: ticket.attendeeId,
+            fullName: ticket.attendeeName,
+            mobile: ticket.attendeeMobile,
+            ticketTypeId: ticket.ticketTypeId,
+            ticketTypeName: ticket.ticketTypeName,
+            checkedIn: ticket.status === 'CHECKED_IN',
+            checkedOut: ticket.status === 'CHECKED_OUT',
+            checkedInAt: ticket.checkedInAt,
+            checkedOutAt: ticket.checkedOutAt,
+            status: 'ACTIVE',
+        },
+    ];
+}
+function buildTicketSummary(ticket) {
+    const members = getEffectiveMembers(ticket);
+    const activeMembers = members.filter((m) => m.status === 'ACTIVE');
+    const groupSize = ticket.groupSize && ticket.groupSize > 0 ? ticket.groupSize : activeMembers.length || 1;
+    const checkedInCount = activeMembers.filter((m) => m.checkedIn).length;
+    const checkedOutCount = activeMembers.filter((m) => m.checkedOut).length;
+    const pendingCount = Math.max(0, activeMembers.length - checkedInCount - checkedOutCount);
+    return {
+        ticketId: ticket.ticketId,
+        bookingReference: ticket.bookingReference,
+        attendeeName: ticket.attendeeName,
+        ticketTypeName: ticket.ticketTypeName,
+        status: ticket.status,
+        groupSize,
+        checkedInCount,
+        checkedOutCount,
+        pendingCount,
+        members: activeMembers.map((m) => ({
+            attendeeId: String(m.attendeeId),
+            fullName: m.fullName,
+            ticketTypeId: String(m.ticketTypeId),
+            ticketTypeName: m.ticketTypeName,
+            checkedIn: m.checkedIn,
+            checkedOut: m.checkedOut,
+            checkedInAt: m.checkedInAt,
+            checkedOutAt: m.checkedOutAt,
+            status: m.status,
+        })),
+        checkedInAt: ticket.checkedInAt,
+        checkedOutAt: ticket.checkedOutAt,
+    };
+}
+function isTicketAllowedAtGate(ticket, gate) {
+    if (gate.allowedTicketTypeIds.length === 0)
+        return true;
+    const allowedSet = new Set(gate.allowedTicketTypeIds.map((id) => String(id)));
+    const catIds = ticket.ticketTypeIds && ticket.ticketTypeIds.length > 0
+        ? ticket.ticketTypeIds.map((id) => String(id))
+        : [String(ticket.ticketTypeId)];
+    return catIds.some((id) => allowedSet.has(id));
+}
 async function logCheckinAttempt(params) {
     await CheckinModel.create({
         ticketDocId: params.ticket?._id,
@@ -50,7 +121,7 @@ async function resolveAndAuthorizeGateAndDevice(params) {
     return { gate, device, gateAuthorized };
 }
 async function executeAtomicTicketCheckin(params) {
-    const { ticket, gate, gateAuthorized, device, actor, method } = params;
+    const { ticket, gate, gateAuthorized, device, actor, method, memberIds } = params;
     const scannedAt = new Date();
     if (!gateAuthorized || !gate) {
         const message = 'Staff member is not assigned to this gate';
@@ -59,32 +130,18 @@ async function executeAtomicTicketCheckin(params) {
             admitted: false,
             result: 'UNAUTHORIZED_GATE',
             message,
-            ticket: {
-                ticketId: ticket.ticketId,
-                bookingReference: ticket.bookingReference,
-                attendeeName: ticket.attendeeName,
-                ticketTypeName: ticket.ticketTypeName,
-                status: ticket.status,
-            },
+            ticket: buildTicketSummary(ticket),
             scannedAt,
         };
     }
-    // Category-level gate restriction
-    if (gate.allowedTicketTypeIds.length > 0 &&
-        !gate.allowedTicketTypeIds.some((id) => String(id) === String(ticket.ticketTypeId))) {
+    if (!isTicketAllowedAtGate(ticket, gate)) {
         const message = `${ticket.ticketTypeName} tickets are not permitted at ${gate.name}`;
         await logCheckinAttempt({ ticket, gate, actor, device, method, result: 'UNAUTHORIZED_GATE', message });
         return {
             admitted: false,
             result: 'UNAUTHORIZED_GATE',
             message,
-            ticket: {
-                ticketId: ticket.ticketId,
-                bookingReference: ticket.bookingReference,
-                attendeeName: ticket.attendeeName,
-                ticketTypeName: ticket.ticketTypeName,
-                status: ticket.status,
-            },
+            ticket: buildTicketSummary(ticket),
             gate: { id: String(gate._id), code: gate.code, name: gate.name },
             scannedAt,
         };
@@ -96,13 +153,7 @@ async function executeAtomicTicketCheckin(params) {
             admitted: false,
             result: 'CANCELLED',
             message,
-            ticket: {
-                ticketId: ticket.ticketId,
-                bookingReference: ticket.bookingReference,
-                attendeeName: ticket.attendeeName,
-                ticketTypeName: ticket.ticketTypeName,
-                status: ticket.status,
-            },
+            ticket: buildTicketSummary(ticket),
             scannedAt,
         };
     }
@@ -113,13 +164,7 @@ async function executeAtomicTicketCheckin(params) {
             admitted: false,
             result: 'REFUNDED',
             message,
-            ticket: {
-                ticketId: ticket.ticketId,
-                bookingReference: ticket.bookingReference,
-                attendeeName: ticket.attendeeName,
-                ticketTypeName: ticket.ticketTypeName,
-                status: ticket.status,
-            },
+            ticket: buildTicketSummary(ticket),
             scannedAt,
         };
     }
@@ -132,30 +177,24 @@ async function executeAtomicTicketCheckin(params) {
             admitted: false,
             result: 'REVOKED',
             message,
-            ticket: {
-                ticketId: ticket.ticketId,
-                bookingReference: ticket.bookingReference,
-                attendeeName: ticket.attendeeName,
-                ticketTypeName: ticket.ticketTypeName,
-                status: ticket.status,
-            },
+            ticket: buildTicketSummary(ticket),
             scannedAt,
         };
     }
-    // Atomic check-in guard: transitions ISSUED or CHECKED_OUT -> CHECKED_IN once
-    const checkedInTicket = await TicketModel.findOneAndUpdate({ _id: ticket._id, status: { $in: ['ISSUED', 'CHECKED_OUT'] } }, {
-        $set: {
-            status: 'CHECKED_IN',
-            checkedInAt: scannedAt,
-            checkedInGateId: gate._id,
-            checkedInStaffId: actor.id,
-        },
-    }, { new: true });
-    if (!checkedInTicket) {
-        const latest = await TicketModel.findById(ticket._id);
-        const message = `Already checked in${latest?.checkedInAt ? ` at ${latest.checkedInAt.toISOString()}` : ''}`;
+    const members = getEffectiveMembers(ticket);
+    const selectedSet = memberIds && memberIds.length > 0 ? new Set(memberIds.map(String)) : null;
+    const eligibleToCheckIn = members.filter((m) => {
+        if (m.status !== 'ACTIVE' || m.checkedIn)
+            return false;
+        if (selectedSet)
+            return selectedSet.has(String(m.attendeeId));
+        return true;
+    });
+    if (eligibleToCheckIn.length === 0) {
+        const latest = (await TicketModel.findById(ticket._id)) ?? ticket;
+        const message = `Already checked in${latest.checkedInAt ? ` at ${latest.checkedInAt.toISOString()}` : ''}`;
         await logCheckinAttempt({
-            ticket: latest ?? ticket,
+            ticket: latest,
             gate,
             actor,
             device,
@@ -167,19 +206,70 @@ async function executeAtomicTicketCheckin(params) {
             admitted: false,
             result: 'ALREADY_CHECKED_IN',
             message,
-            ticket: {
-                ticketId: ticket.ticketId,
-                bookingReference: ticket.bookingReference,
-                attendeeName: ticket.attendeeName,
-                ticketTypeName: ticket.ticketTypeName,
-                status: latest?.status ?? 'CHECKED_IN',
-                checkedInAt: latest?.checkedInAt,
-            },
+            ticket: buildTicketSummary(latest),
             gate: { id: String(gate._id), code: gate.code, name: gate.name },
             scannedAt,
         };
     }
-    const message = `Entry approved for ${checkedInTicket.attendeeName} (${checkedInTicket.ticketTypeName})`;
+    const admitIds = new Set(eligibleToCheckIn.map((m) => String(m.attendeeId)));
+    const updatedMembers = members.map((m) => {
+        if (admitIds.has(String(m.attendeeId))) {
+            return {
+                ...m,
+                checkedIn: true,
+                checkedOut: false,
+                checkedInAt: scannedAt,
+            };
+        }
+        return m;
+    });
+    const activeUpdated = updatedMembers.filter((m) => m.status === 'ACTIVE');
+    const insideCount = activeUpdated.filter((m) => m.checkedIn).length;
+    const outCount = activeUpdated.filter((m) => m.checkedOut).length;
+    const remainingPending = Math.max(0, activeUpdated.length - insideCount - outCount);
+    const nextStatus = insideCount > 0 ? 'CHECKED_IN' : ticket.status;
+    // Optimistic atomic guard on updatedAt + status prevents concurrent duplicate check-in
+    const checkedInTicket = await TicketModel.findOneAndUpdate({
+        _id: ticket._id,
+        status: { $in: ['ISSUED', 'CHECKED_IN', 'CHECKED_OUT'] },
+        updatedAt: ticket.updatedAt,
+    }, {
+        $set: {
+            status: nextStatus,
+            groupSize: activeUpdated.length || ticket.groupSize || 1,
+            checkedInCount: insideCount,
+            checkedOutCount: outCount,
+            members: updatedMembers,
+            checkedInAt: ticket.checkedInAt ?? scannedAt,
+            checkedInGateId: gate._id,
+            checkedInStaffId: actor.id,
+        },
+    }, { new: true });
+    if (!checkedInTicket) {
+        const latest = (await TicketModel.findById(ticket._id)) ?? ticket;
+        const message = `Already checked in${latest.checkedInAt ? ` at ${latest.checkedInAt.toISOString()}` : ''}`;
+        await logCheckinAttempt({
+            ticket: latest,
+            gate,
+            actor,
+            device,
+            method,
+            result: 'ALREADY_CHECKED_IN',
+            message,
+        });
+        return {
+            admitted: false,
+            result: 'ALREADY_CHECKED_IN',
+            message,
+            ticket: buildTicketSummary(latest),
+            gate: { id: String(gate._id), code: gate.code, name: gate.name },
+            scannedAt,
+        };
+    }
+    const enteredNames = eligibleToCheckIn.map((m) => m.fullName).join(', ');
+    const message = activeUpdated.length > 1
+        ? `Checked in ${eligibleToCheckIn.length} member(s) (${enteredNames}) — ${insideCount}/${activeUpdated.length} inside, ${remainingPending} not arrived yet`
+        : `Entry approved for ${checkedInTicket.attendeeName} (${checkedInTicket.ticketTypeName})`;
     await logCheckinAttempt({
         ticket: checkedInTicket,
         gate,
@@ -193,14 +283,7 @@ async function executeAtomicTicketCheckin(params) {
         admitted: true,
         result: 'VALID',
         message,
-        ticket: {
-            ticketId: checkedInTicket.ticketId,
-            bookingReference: checkedInTicket.bookingReference,
-            attendeeName: checkedInTicket.attendeeName,
-            ticketTypeName: checkedInTicket.ticketTypeName,
-            status: checkedInTicket.status,
-            checkedInAt: checkedInTicket.checkedInAt,
-        },
+        ticket: buildTicketSummary(checkedInTicket),
         gate: { id: String(gate._id), code: gate.code, name: gate.name },
         scannedAt,
     };
@@ -303,13 +386,24 @@ export async function reverseCheckin(ticketDocId, reason, actor, req) {
     const ticket = await TicketModel.findById(ticketDocId);
     if (!ticket)
         throw new NotFoundError('Ticket not found');
-    if (ticket.status !== 'CHECKED_IN') {
+    if (ticket.status !== 'CHECKED_IN' && ticket.status !== 'CHECKED_OUT' && (ticket.checkedInCount ?? 0) === 0) {
         throw new ForbiddenError('Ticket is not currently checked in');
     }
     ticket.status = 'ISSUED';
+    ticket.checkedInCount = 0;
+    ticket.checkedOutCount = 0;
     ticket.checkedInAt = undefined;
+    ticket.checkedOutAt = undefined;
     ticket.checkedInGateId = undefined;
     ticket.checkedInStaffId = undefined;
+    if (ticket.members && ticket.members.length > 0) {
+        for (const m of ticket.members) {
+            m.checkedIn = false;
+            m.checkedOut = false;
+            m.checkedInAt = undefined;
+            m.checkedOutAt = undefined;
+        }
+    }
     await ticket.save();
     await recordAudit({
         actorId: actor.id,
@@ -325,7 +419,7 @@ export async function reverseCheckin(ticketDocId, reason, actor, req) {
     return ticket;
 }
 async function executeAtomicTicketCheckout(params) {
-    const { ticket, gate, gateAuthorized, device, actor, method } = params;
+    const { ticket, gate, gateAuthorized, device, actor, method, memberIds } = params;
     const scannedAt = new Date();
     if (!gateAuthorized || !gate) {
         const message = 'Staff member is not assigned to this gate';
@@ -334,13 +428,7 @@ async function executeAtomicTicketCheckout(params) {
             admitted: false,
             result: 'UNAUTHORIZED_GATE',
             message,
-            ticket: {
-                ticketId: ticket.ticketId,
-                bookingReference: ticket.bookingReference,
-                attendeeName: ticket.attendeeName,
-                ticketTypeName: ticket.ticketTypeName,
-                status: ticket.status,
-            },
+            ticket: buildTicketSummary(ticket),
             scannedAt,
         };
     }
@@ -358,24 +446,26 @@ async function executeAtomicTicketCheckout(params) {
             admitted: false,
             result,
             message,
-            ticket: {
-                ticketId: ticket.ticketId,
-                bookingReference: ticket.bookingReference,
-                attendeeName: ticket.attendeeName,
-                ticketTypeName: ticket.ticketTypeName,
-                status: ticket.status,
-            },
+            ticket: buildTicketSummary(ticket),
             scannedAt,
         };
     }
-    const checkedOutTicket = await TicketModel.findOneAndUpdate({ _id: ticket._id, status: 'CHECKED_IN' }, { $set: { status: 'CHECKED_OUT', checkedOutAt: scannedAt } }, { new: true });
-    if (!checkedOutTicket) {
-        const latest = await TicketModel.findById(ticket._id);
-        const message = latest?.status === 'CHECKED_OUT'
+    const members = getEffectiveMembers(ticket);
+    const selectedSet = memberIds && memberIds.length > 0 ? new Set(memberIds.map(String)) : null;
+    const eligibleToCheckOut = members.filter((m) => {
+        if (m.status !== 'ACTIVE' || !m.checkedIn)
+            return false;
+        if (selectedSet)
+            return selectedSet.has(String(m.attendeeId));
+        return true;
+    });
+    if (eligibleToCheckOut.length === 0) {
+        const latest = (await TicketModel.findById(ticket._id)) ?? ticket;
+        const message = latest.status === 'CHECKED_OUT'
             ? `Attendee already checked out${latest.checkedOutAt ? ` at ${latest.checkedOutAt.toISOString()}` : ''}`
-            : 'Attendee is not currently checked in';
+            : 'No selected attendee is currently checked in';
         await logCheckinAttempt({
-            ticket: latest ?? ticket,
+            ticket: latest,
             gate,
             actor,
             device,
@@ -387,20 +477,62 @@ async function executeAtomicTicketCheckout(params) {
             admitted: false,
             result: 'NOT_CHECKED_IN',
             message,
-            ticket: {
-                ticketId: ticket.ticketId,
-                bookingReference: ticket.bookingReference,
-                attendeeName: ticket.attendeeName,
-                ticketTypeName: ticket.ticketTypeName,
-                status: latest?.status ?? ticket.status,
-                checkedInAt: latest?.checkedInAt,
-                checkedOutAt: latest?.checkedOutAt,
-            },
+            ticket: buildTicketSummary(latest),
             gate: { id: String(gate._id), code: gate.code, name: gate.name },
             scannedAt,
         };
     }
-    const message = `Check-out recorded for ${checkedOutTicket.attendeeName} (${checkedOutTicket.ticketTypeName})`;
+    const exitIds = new Set(eligibleToCheckOut.map((m) => String(m.attendeeId)));
+    const updatedMembers = members.map((m) => {
+        if (exitIds.has(String(m.attendeeId))) {
+            return {
+                ...m,
+                checkedIn: false,
+                checkedOut: true,
+                checkedOutAt: scannedAt,
+            };
+        }
+        return m;
+    });
+    const activeUpdated = updatedMembers.filter((m) => m.status === 'ACTIVE');
+    const insideCount = activeUpdated.filter((m) => m.checkedIn).length;
+    const outCount = activeUpdated.filter((m) => m.checkedOut).length;
+    const nextStatus = insideCount > 0 ? 'CHECKED_IN' : 'CHECKED_OUT';
+    const checkedOutTicket = await TicketModel.findOneAndUpdate({ _id: ticket._id, status: 'CHECKED_IN', updatedAt: ticket.updatedAt }, {
+        $set: {
+            status: nextStatus,
+            groupSize: activeUpdated.length || ticket.groupSize || 1,
+            checkedInCount: insideCount,
+            checkedOutCount: outCount,
+            members: updatedMembers,
+            checkedOutAt: scannedAt,
+        },
+    }, { new: true });
+    if (!checkedOutTicket) {
+        const latest = (await TicketModel.findById(ticket._id)) ?? ticket;
+        const message = 'Attendee check-out state changed concurrently; please rescan';
+        await logCheckinAttempt({
+            ticket: latest,
+            gate,
+            actor,
+            device,
+            method,
+            result: 'NOT_CHECKED_IN',
+            message,
+        });
+        return {
+            admitted: false,
+            result: 'NOT_CHECKED_IN',
+            message,
+            ticket: buildTicketSummary(latest),
+            gate: { id: String(gate._id), code: gate.code, name: gate.name },
+            scannedAt,
+        };
+    }
+    const exitedNames = eligibleToCheckOut.map((m) => m.fullName).join(', ');
+    const message = activeUpdated.length > 1
+        ? `Checked out ${eligibleToCheckOut.length} member(s) (${exitedNames}) — ${insideCount} remaining inside`
+        : `Check-out recorded for ${checkedOutTicket.attendeeName} (${checkedOutTicket.ticketTypeName})`;
     await logCheckinAttempt({
         ticket: checkedOutTicket,
         gate,
@@ -414,15 +546,7 @@ async function executeAtomicTicketCheckout(params) {
         admitted: true,
         result: 'CHECKED_OUT',
         message,
-        ticket: {
-            ticketId: checkedOutTicket.ticketId,
-            bookingReference: checkedOutTicket.bookingReference,
-            attendeeName: checkedOutTicket.attendeeName,
-            ticketTypeName: checkedOutTicket.ticketTypeName,
-            status: checkedOutTicket.status,
-            checkedInAt: checkedOutTicket.checkedInAt,
-            checkedOutAt: checkedOutTicket.checkedOutAt,
-        },
+        ticket: buildTicketSummary(checkedOutTicket),
         gate: { id: String(gate._id), code: gate.code, name: gate.name },
         scannedAt,
     };
@@ -473,15 +597,7 @@ export async function inspectQrTicket(params) {
             scannedAt,
         };
     }
-    const ticketSummary = {
-        ticketId: ticket.ticketId,
-        bookingReference: ticket.bookingReference,
-        attendeeName: ticket.attendeeName,
-        ticketTypeName: ticket.ticketTypeName,
-        status: ticket.status,
-        checkedInAt: ticket.checkedInAt,
-        checkedOutAt: ticket.checkedOutAt,
-    };
+    const ticketSummary = buildTicketSummary(ticket);
     const gateSummary = { id: String(gate._id), code: gate.code, name: gate.name };
     if (!gateAuthorized) {
         return {
@@ -496,8 +612,7 @@ export async function inspectQrTicket(params) {
             scannedAt,
         };
     }
-    if (gate.allowedTicketTypeIds.length > 0 &&
-        !gate.allowedTicketTypeIds.some((id) => String(id) === String(ticket.ticketTypeId))) {
+    if (!isTicketAllowedAtGate(ticket, gate)) {
         return {
             valid: false,
             result: 'UNAUTHORIZED_GATE',
@@ -529,26 +644,40 @@ export async function inspectQrTicket(params) {
             scannedAt,
         };
     }
-    if (ticket.status === 'CHECKED_IN') {
-        return {
-            valid: true,
-            result: 'VALID',
-            message: `${ticket.attendeeName} is currently checked in. Select Check Out or verify entry status.`,
-            canCheckIn: false,
-            canCheckOut: true,
-            recommendedAction: 'CHECK_OUT',
-            ticket: ticketSummary,
-            gate: gateSummary,
-            scannedAt,
-        };
+    const canEnterCount = ticketSummary.members.filter((m) => !m.checkedIn).length;
+    const canExitCount = ticketSummary.members.filter((m) => m.checkedIn).length;
+    const canCheckIn = canEnterCount > 0;
+    const canCheckOut = canExitCount > 0;
+    const recommendedAction = canCheckIn
+        ? 'CHECK_IN'
+        : canCheckOut
+            ? 'CHECK_OUT'
+            : null;
+    let message;
+    if (ticketSummary.groupSize > 1) {
+        if (ticketSummary.pendingCount > 0 && ticketSummary.checkedInCount > 0) {
+            message = `Group Pass (${ticketSummary.groupSize}): ${ticketSummary.checkedInCount} already checked in, ${ticketSummary.pendingCount} pending/late arrival. Tick arriving member(s) and submit.`;
+        }
+        else if (canCheckIn) {
+            message = `Group Pass (${ticketSummary.groupSize} members): Tick the members arriving now and submit Check In.`;
+        }
+        else {
+            message = `All ${ticketSummary.groupSize} members are currently checked in. Tick member(s) below to Check Out.`;
+        }
+    }
+    else if (canCheckOut && !canCheckIn) {
+        message = `${ticket.attendeeName} is currently checked in. Select Check Out or verify entry status.`;
+    }
+    else {
+        message = `Valid pass for ${ticket.attendeeName}. Select Check In or Check Out and submit.`;
     }
     return {
         valid: true,
         result: 'VALID',
-        message: `Valid pass for ${ticket.attendeeName}. Select Check In or Check Out and submit.`,
-        canCheckIn: true,
-        canCheckOut: false,
-        recommendedAction: 'CHECK_IN',
+        message,
+        canCheckIn,
+        canCheckOut,
+        recommendedAction,
         ticket: ticketSummary,
         gate: gateSummary,
         scannedAt,
@@ -590,8 +719,24 @@ export async function processTicketGateAction(params, req) {
         throw new NotFoundError('Ticket not found');
     }
     const res = params.action === 'CHECK_OUT'
-        ? await executeAtomicTicketCheckout({ ticket, gate, gateAuthorized, device, actor: params.actor, method })
-        : await executeAtomicTicketCheckin({ ticket, gate, gateAuthorized, device, actor: params.actor, method });
+        ? await executeAtomicTicketCheckout({
+            ticket,
+            gate,
+            gateAuthorized,
+            device,
+            actor: params.actor,
+            method,
+            memberIds: params.memberIds,
+        })
+        : await executeAtomicTicketCheckin({
+            ticket,
+            gate,
+            gateAuthorized,
+            device,
+            actor: params.actor,
+            method,
+            memberIds: params.memberIds,
+        });
     await recordAudit({
         actorId: params.actor.id,
         actorRole: params.actor.role,
@@ -602,7 +747,7 @@ export async function processTicketGateAction(params, req) {
         entityReference: ticket.ticketId,
         result: res.admitted ? 'SUCCESS' : 'FAILURE',
         req,
-        metadata: { gateCode: gate.code, method, checkinResult: res.result },
+        metadata: { gateCode: gate.code, method, checkinResult: res.result, memberCount: params.memberIds?.length },
     });
     return res;
 }

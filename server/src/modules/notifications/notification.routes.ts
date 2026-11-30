@@ -27,7 +27,7 @@ const attachmentSchema = z
   });
 
 const broadcastSchema = z.object({
-  channels: z.array(z.enum(['WHATSAPP', 'EMAIL'])).min(1),
+  channels: z.array(z.enum(['WHATSAPP'])).min(1).default(['WHATSAPP']),
   audience: z.enum(['ALL_ACTIVE', 'CHECKED_IN', 'NOT_CHECKED_IN', 'TICKET_TYPE']).default('ALL_ACTIVE'),
   ticketTypeId: z.string().optional(),
   subject: z.string().trim().min(2).max(160),
@@ -80,9 +80,8 @@ router.post(
 router.get('/', authenticate, requireRole('admin'), async (req, res, next) => {
   try {
     const { page, limit, skip } = getPagination(req.query as Record<string, unknown>);
-    const filter: Record<string, unknown> = {};
+    const filter: Record<string, unknown> = { channel: 'WHATSAPP' };
     if (req.query.status) filter.status = String(req.query.status);
-    if (req.query.channel) filter.channel = String(req.query.channel);
     if (req.query.bookingReference) {
       filter.bookingReference = new RegExp(String(req.query.bookingReference), 'i');
     }

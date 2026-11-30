@@ -23,7 +23,7 @@ export interface IBooking extends Document {
   primaryContact: {
     fullName: string;
     mobile: string;
-    email: string;
+    email?: string;
   };
   items: IBookingItem[];
   totalTickets: number;
@@ -54,7 +54,7 @@ const bookingSchema = new Schema<IBooking>(
     primaryContact: {
       fullName: { type: String, required: true, trim: true },
       mobile: { type: String, required: true, trim: true, index: true },
-      email: { type: String, required: true, trim: true, lowercase: true, index: true },
+      email: { type: String, trim: true, lowercase: true, index: true },
     },
     items: [
       {

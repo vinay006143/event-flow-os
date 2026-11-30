@@ -6,6 +6,7 @@ import {
   Clock,
   CreditCard,
   Loader2,
+  MessageCircle,
   XCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -99,21 +100,27 @@ export function CheckoutPage() {
 
       <div className="mt-6 grid gap-6 md:grid-cols-3">
         <div className="space-y-4 md:col-span-2">
-          <Card className="p-6">
-            <h2 className="text-base font-bold text-stone-900">Attendees ({attendees.length})</h2>
-            <div className="mt-3 divide-y divide-stone-100">
-              {attendees.map((a: Record<string, unknown>, i: number) => (
-                <div key={String(a._id)} className="flex items-center justify-between py-2.5 text-sm">
+          <Card className="p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-3">
+              <div>
+                <h2 className="text-base font-bold text-stone-900">Primary Booking Holder</h2>
+                <p className="text-sm font-semibold text-stone-800 mt-0.5">
+                  {booking.primaryContact.fullName} • <span className="font-mono text-stone-600">{booking.primaryContact.mobile}</span>
+                </p>
+              </div>
+              <span className="rounded-lg bg-amber-100 px-3 py-1 text-xs font-bold text-amber-900">
+                1 Group QR Pass (Admits {booking.totalTickets || attendees.length})
+              </span>
+            </div>
+            <div className="divide-y divide-stone-100">
+              {(booking.items || []).map((item: Record<string, unknown>, i: number) => (
+                <div key={i} className="flex items-center justify-between py-2.5 text-sm">
                   <div>
-                    <div className="font-semibold text-stone-900">
-                      #{i + 1} {String(a.fullName)}
-                    </div>
-                    <div className="text-xs text-stone-500">
-                      {String(a.mobile)} • {String(a.ticketTypeName)}
-                    </div>
+                    <div className="font-semibold text-stone-900">{String(item.ticketTypeName)}</div>
+                    <div className="text-xs text-stone-500">Quantity: {String(item.quantity)} member(s)</div>
                   </div>
-                  <span className="rounded-lg bg-stone-100 px-2.5 py-1 text-xs font-medium text-stone-700">
-                    1 Individual QR Pass
+                  <span className="font-semibold text-stone-800">
+                    {formatCurrency(Number(item.unitPrice) * Number(item.quantity))}
                   </span>
                 </div>
               ))}
@@ -333,7 +340,49 @@ export function PaymentStatusResultPage({ mode }: { mode: 'callback' | 'success'
   const isFailed = mode === 'failure' || data?.payment?.status === 'FAILED';
 
   if (isPaid) {
-    const firstSecureRef = tickets[0]?.secureReference ? String(tickets[0].secureReference) : undefined;
+    const firstTicket = tickets[0];
+    const firstSecureRef = firstTicket?.secureReference ? String(firstTicket.secureReference) : undefined;
+    const primaryContact = (booking.primaryContact as { fullName?: string; mobile?: string } | undefined) ?? {};
+    const passUrl = firstSecureRef ? `${window.location.origin}/ticket/${firstSecureRef}` : window.location.origin;
+    const thankYouWaText = [
+      `🙏 Namaste ${primaryContact.fullName || 'Guest'},`,
+      `Thank you for registering for ${publicEvent?.name || 'Night of Devotion'}!`,
+      `Booking Reference: ${String(booking.bookingReference)} (${String(booking.totalTickets || 1)} Member(s))`,
+      `Your Group QR Ticket Pass: ${passUrl}`,
+    ].join('\n');
+
+    const cleanWaDigits = String(primaryContact.mobile || '').replace(/[^0-9]/g, '');
+    const waPhone = cleanWaDigits.length === 10 ? `91${cleanWaDigits}` : cleanWaDigits;
+    const waDirectHref = waPhone
+      ? `https://wa.me/${waPhone}?text=${encodeURIComponent(thankYouWaText)}`
+      : `https://wa.me/?text=${encodeURIComponent(thankYouWaText)}`;
+
+    const shareTicketImageOnWhatsApp = async () => {
+      const apiBase = import.meta.env.VITE_API_BASE_URL || '/api/v1';
+      if (firstSecureRef && navigator.share) {
+        try {
+          const resp = await fetch(`${apiBase}/tickets/pass/${firstSecureRef}/download?format=png`);
+          if (resp.ok) {
+            const blob = await resp.blob();
+            const file = new File([blob], `${String(firstTicket?.ticketId || 'ticket')}-pass.png`, {
+              type: 'image/png',
+            });
+            if (!navigator.canShare || navigator.canShare({ files: [file] })) {
+              await navigator.share({
+                title: `${publicEvent?.name || 'Event'} — Official Ticket Pass`,
+                text: thankYouWaText,
+                files: [file],
+              });
+              return;
+            }
+          }
+        } catch {
+          // fallback to wa.me link below
+        }
+      }
+      window.open(waDirectHref, '_blank', 'noopener,noreferrer');
+    };
+
     return (
       <div className="mx-auto max-w-4xl px-4 py-10">
         <CongratulationsPopup
@@ -345,7 +394,7 @@ export function PaymentStatusResultPage({ mode }: { mode: 'callback' | 'success'
           eventName={publicEvent?.name}
         />
 
-        <Card className="border-emerald-200 bg-emerald-50/50 p-6 sm:p-8">
+        <Card className="border-emerald-200 bg-emerald-50/50 p-6 sm:p-8 space-y-4">
           <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
             <div className="flex items-start gap-4">
               <CheckCircle2 className="h-10 w-10 shrink-0 text-emerald-600" />
@@ -353,13 +402,23 @@ export function PaymentStatusResultPage({ mode }: { mode: 'callback' | 'success'
                 <h1 className="font-display text-2xl font-bold text-stone-900">Booking Confirmed!</h1>
                 <p className="mt-1 text-sm text-stone-700">
                   Booking Reference: <span className="font-mono font-bold">{String(booking.bookingReference)}</span> •{' '}
-                  {tickets.length} Individual 8:14 Sacred Pass(es) Issued
+                  {Number(booking.totalTickets || 1) > 1
+                    ? `1 Group 8:14 QR Pass Issued (Admits ${String(booking.totalTickets)} Members)`
+                    : '8:14 Sacred QR Pass Issued'}
+                </p>
+                <p className="mt-1 text-xs font-medium text-emerald-800">
+                  Thank-You greetings &amp; your 8:14 PNG ticket image have been dispatched to WhatsApp ({primaryContact.mobile || 'registered mobile'}).
                 </p>
               </div>
             </div>
-            <Button type="button" variant="outline" size="sm" onClick={() => setShowCongrats(true)}>
-              Open Celebration Card
-            </Button>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" size="sm" onClick={shareTicketImageOnWhatsApp}>
+                <MessageCircle className="h-4 w-4" /> Send Pass Image on WhatsApp
+              </Button>
+              <Button type="button" variant="outline" size="sm" onClick={() => setShowCongrats(true)}>
+                Open Celebration Card
+              </Button>
+            </div>
           </div>
         </Card>
 

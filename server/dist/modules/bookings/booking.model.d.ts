@@ -20,7 +20,7 @@ export interface IBooking extends Document {
     primaryContact: {
         fullName: string;
         mobile: string;
-        email: string;
+        email?: string;
     };
     items: IBookingItem[];
     totalTickets: number;

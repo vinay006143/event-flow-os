@@ -17,6 +17,15 @@ import { StatusBadge } from '../../../components/ui/primitives';
 import { GoldShulamIcon } from './GoldShulamIcon';
 import { SocialShareBar } from './SocialShareBar';
 
+export interface PassMemberData {
+  attendeeId: string;
+  fullName: string;
+  ticketTypeName: string;
+  checkedIn: boolean;
+  checkedOut: boolean;
+  status: string;
+}
+
 export interface PassTicketData {
   ticketId: string;
   secureReference: string;
@@ -26,6 +35,10 @@ export interface PassTicketData {
   attendeeAge?: number | null;
   attendeeMobile?: string;
   maskedMobile?: string;
+  groupSize?: number;
+  checkedInCount?: number;
+  checkedOutCount?: number;
+  members?: PassMemberData[];
   qrToken?: string | null;
   status: string;
 }
@@ -198,10 +211,10 @@ export function TicketIdCard({
                 <div className="min-w-0">
                   <div className="flex items-center gap-1 text-[9px] font-bold uppercase tracking-wider text-stone-400">
                     <UserCheck className="h-2.5 w-2.5 shrink-0 text-amber-700" />
-                    <span>Admit / Age</span>
+                    <span>Entry Capacity</span>
                   </div>
                   <div className="mt-0.5 truncate font-bold text-stone-900">
-                    {ticket.attendeeAge ? `${ticket.attendeeAge} yrs (Admit 1)` : 'Admit 1'}
+                    {(ticket.groupSize ?? 1) > 1 ? `Group of ${ticket.groupSize}` : 'Admit 1'}
                   </div>
                 </div>
                 <div className="min-w-0">
@@ -214,6 +227,32 @@ export function TicketIdCard({
                   </div>
                 </div>
               </div>
+              {ticket.members && ticket.members.length > 1 && (
+                <div className="border-t border-stone-100 pt-2">
+                  <div className="flex items-center justify-between text-[9px] font-bold uppercase tracking-wider text-stone-400">
+                    <span>Group Members ({ticket.members.length})</span>
+                    <span className="text-amber-700">
+                      {ticket.checkedInCount ?? 0}/{ticket.groupSize ?? ticket.members.length} Checked In
+                    </span>
+                  </div>
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {ticket.members.map((m) => (
+                      <span
+                        key={m.attendeeId}
+                        className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
+                          m.checkedIn
+                            ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                            : m.checkedOut
+                              ? 'border-sky-200 bg-sky-50 text-sky-800'
+                              : 'border-stone-200 bg-stone-50 text-stone-700'
+                        }`}
+                      >
+                        {m.fullName}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -242,7 +281,8 @@ export function TicketIdCard({
               <span>{ticket.ticketId}</span>
             </div>
             <div className="mt-0.5 break-words text-[10px] font-semibold uppercase tracking-wide text-stone-500">
-              Booking Ref: <span className="font-mono font-bold text-stone-700">{ticket.bookingReference}</span> • Admit One
+              Booking Ref: <span className="font-mono font-bold text-stone-700">{ticket.bookingReference}</span> •{' '}
+              {(ticket.groupSize ?? 1) > 1 ? `Group Pass (${ticket.groupSize} Members)` : 'Admit One'}
             </div>
           </div>
         </div>

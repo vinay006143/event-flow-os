@@ -23,11 +23,10 @@ router.post('/retrieve/request-otp', otpRateLimiter, validateBody(otpReqSchema),
         const result = await requestMyTicketsOtp(req.body);
         await sendOtpNotification({
             mobile: result.lookupKey,
-            email: result.targetEmail,
             otp: result.rawOtpForNotification,
         });
         const { rawOtpForNotification: _hidden, ...safeResponse } = result;
-        sendSuccess(res, safeResponse, { message: 'OTP sent to your registered contact' });
+        sendSuccess(res, safeResponse, { message: 'OTP sent to your registered WhatsApp number' });
     }
     catch (err) {
         next(err);
@@ -66,9 +65,19 @@ router.get('/pass/:secureReference', async (req, res, next) => {
                 bookingReference: ticket.bookingReference,
                 ticketTypeName: ticket.ticketTypeName,
                 attendeeName: ticket.attendeeName,
-                attendeeAge: attendee?.age ?? null,
+                groupSize: ticket.groupSize ?? 1,
+                checkedInCount: ticket.checkedInCount ?? 0,
+                checkedOutCount: ticket.checkedOutCount ?? 0,
+                members: (ticket.members ?? []).map((m) => ({
+                    attendeeId: String(m.attendeeId),
+                    fullName: m.fullName,
+                    ticketTypeName: m.ticketTypeName,
+                    checkedIn: m.checkedIn,
+                    checkedOut: m.checkedOut,
+                    status: m.status,
+                })),
                 maskedMobile,
-                qrToken: ticket.status === 'ISSUED' ? ticket.qrToken : null,
+                qrToken: ticket.status === 'ISSUED' || (ticket.status === 'CHECKED_IN' && (ticket.checkedInCount ?? 0) < (ticket.groupSize ?? 1)) ? ticket.qrToken : null,
                 status: ticket.status,
                 issuedAt: ticket.issuedAt,
                 checkedInAt: ticket.checkedInAt,

@@ -174,24 +174,25 @@ describe('E2E & Integration: EventFlow OS Complete Platform', () => {
     expect(dupWebhook.status).toBe(200);
     expect(dupWebhook.body.data.duplicate).toBe(true);
 
-    // Verify 3 tickets with 3 unique IDs and 3 unique QR tokens
+    // Verify 1 Group Ticket covering 3 members with 1 unique QR token
     const statusCheck = await request(app).get(`/api/v1/payments/status/${txnId}`);
     expect(statusCheck.status).toBe(200);
     expect(statusCheck.body.data.booking.status).toBe('PAID');
     const tickets = statusCheck.body.data.tickets;
-    expect(tickets).toHaveLength(3);
-    expect(new Set(tickets.map((t: { ticketId: string }) => t.ticketId)).size).toBe(3);
-    expect(new Set(tickets.map((t: { qrToken: string }) => t.qrToken)).size).toBe(3);
+    expect(tickets).toHaveLength(1);
+    const groupTicket = tickets[0];
+    expect(groupTicket.groupSize).toBe(3);
+    expect(groupTicket.members).toHaveLength(3);
 
     // Verify PDF & PNG downloads work
     const pdfRes = await request(app).get(
-      `/api/v1/tickets/pass/${tickets[0].secureReference}/download?format=pdf`,
+      `/api/v1/tickets/pass/${groupTicket.secureReference}/download?format=pdf`,
     );
     expect(pdfRes.status).toBe(200);
     expect(pdfRes.headers['content-type']).toContain('application/pdf');
 
     const pngRes = await request(app).get(
-      `/api/v1/tickets/pass/${tickets[0].secureReference}/download?format=png`,
+      `/api/v1/tickets/pass/${groupTicket.secureReference}/download?format=png`,
     );
     expect(pngRes.status).toBe(200);
     expect(pngRes.headers['content-type']).toContain('image/png');
@@ -207,30 +208,63 @@ describe('E2E & Integration: EventFlow OS Complete Platform', () => {
       .post('/api/v1/tickets/retrieve/verify-otp')
       .send({ bookingReference: booking.bookingReference, otp: devOtp });
     expect(otpVerify.status).toBe(200);
-    expect(otpVerify.body.data.tickets).toHaveLength(3);
+    expect(otpVerify.body.data.tickets).toHaveLength(1);
 
-    // QR Scanning: Valid scan, concurrent duplicate scan prevention, wrong-event, unauthorized gate
-    const firstTicket = tickets[0];
+    // Group partial check-in (2 of 3 members arrive first) + concurrent check-in for last remaining member
+    const memberIds = groupTicket.members.map((m: { attendeeId: string }) => m.attendeeId);
+    const partialIn = await request(app)
+      .post('/api/v1/checkins/action')
+      .set('Authorization', `Bearer ${staffToken}`)
+      .send({
+        qrToken: groupTicket.qrToken,
+        action: 'CHECK_IN',
+        memberIds: [memberIds[0], memberIds[1]],
+        gateId: gateAId,
+        deviceId: 'SCAN-GATEA-01',
+      });
+    expect(partialIn.status).toBe(200);
+    expect(partialIn.body.data.admitted).toBe(true);
+    expect(partialIn.body.data.ticket.checkedInCount).toBe(2);
+    expect(partialIn.body.data.ticket.pendingCount).toBe(1);
+
     const [scan1, scan2] = await Promise.all([
       request(app)
         .post('/api/v1/checkins/scan')
         .set('Authorization', `Bearer ${staffToken}`)
-        .send({ qrToken: firstTicket.qrToken, gateId: gateAId, deviceId: 'SCAN-GATEA-01' }),
+        .send({ qrToken: groupTicket.qrToken, gateId: gateAId, deviceId: 'SCAN-GATEA-01' }),
       request(app)
         .post('/api/v1/checkins/scan')
         .set('Authorization', `Bearer ${staffToken}`)
-        .send({ qrToken: firstTicket.qrToken, gateId: gateAId, deviceId: 'SCAN-GATEA-01' }),
+        .send({ qrToken: groupTicket.qrToken, gateId: gateAId, deviceId: 'SCAN-GATEA-01' }),
     ]);
 
     const outcomes = [scan1.body.data.result, scan2.body.data.result].sort();
     expect(outcomes).toEqual(['ALREADY_CHECKED_IN', 'VALID']);
 
+    // Standalone Regular booking for wrong gate / reissue / refund checks
+    const regResv = await request(app).post('/api/v1/reservations').send({
+      items: [{ ticketTypeId: regularTypeId, quantity: 1 }],
+    });
+    const regBook = await request(app).post('/api/v1/bookings').send({
+      reservationId: regResv.body.data._id,
+      primaryContact: { fullName: 'Bharat Kumar', mobile: '9876543219' },
+      attendees: [{ ticketTypeId: regularTypeId, fullName: 'Bharat Kumar', mobile: '9876543219' }],
+      acceptedTerms: true,
+    });
+    const regPay = await request(app).post('/api/v1/payments/initiate').send({
+      bookingId: regBook.body.data.booking._id,
+    });
+    await request(app)
+      .post(`/api/v1/payments/dev-simulate/${regPay.body.data.merchantTransactionId}`)
+      .send({ outcome: 'COMPLETED' });
+    const regStatus = await request(app).get(`/api/v1/payments/status/${regPay.body.data.merchantTransactionId}`);
+    const regTicket = regStatus.body.data.tickets[0];
+
     // Regular ticket at Premium-only Gate B -> UNAUTHORIZED_GATE
-    const secondRegular = tickets[1];
     const wrongGateScan = await request(app)
       .post('/api/v1/checkins/scan')
       .set('Authorization', `Bearer ${staffToken}`)
-      .send({ qrToken: secondRegular.qrToken, gateId: gateBId });
+      .send({ qrToken: regTicket.qrToken, gateId: gateBId });
     expect(wrongGateScan.body.data.result).toBe('UNAUTHORIZED_GATE');
 
     // Wrong event QR token -> WRONG_EVENT
@@ -243,7 +277,7 @@ describe('E2E & Integration: EventFlow OS Complete Platform', () => {
 
     // Ticket Reissue: old QR becomes REVOKED/REISSUED, new QR is VALID
     const reissueRes = await request(app)
-      .post(`/api/v1/tickets/${secondRegular._id}/reissue`)
+      .post(`/api/v1/tickets/${regTicket._id}/reissue`)
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ reason: 'Lost phone recovery' });
     expect(reissueRes.status).toBe(200);
@@ -252,32 +286,25 @@ describe('E2E & Integration: EventFlow OS Complete Platform', () => {
     const oldQrScan = await request(app)
       .post('/api/v1/checkins/scan')
       .set('Authorization', `Bearer ${staffToken}`)
-      .send({ qrToken: secondRegular.qrToken, gateId: gateAId });
+      .send({ qrToken: regTicket.qrToken, gateId: gateAId });
     expect(oldQrScan.body.data.result).toBe('REVOKED');
 
-    const newQrScan = await request(app)
-      .post('/api/v1/checkins/scan')
-      .set('Authorization', `Bearer ${staffToken}`)
-      .send({ qrToken: reissuedNew.qrToken, gateId: gateAId });
-    expect(newQrScan.body.data.result).toBe('VALID');
-
-    // Ticket Revoke & Partial Refund on Ticket #3 (Premium)
-    const thirdTicket = tickets[2];
-    const partialRefund = await request(app)
+    // Refund on un-checked-in reissued ticket
+    const refundRes = await request(app)
       .post('/api/v1/refunds')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
-        bookingId: booking._id,
+        bookingId: regBook.body.data.booking._id,
         amount: 200,
-        ticketIds: [thirdTicket.ticketId],
+        ticketIds: [reissuedNew.ticketId],
         reason: 'Partial refund test',
       });
-    expect(partialRefund.status).toBe(201);
+    expect(refundRes.status).toBe(201);
 
     const refundedScan = await request(app)
       .post('/api/v1/checkins/scan')
       .set('Authorization', `Bearer ${staffToken}`)
-      .send({ qrToken: thirdTicket.qrToken, gateId: gateBId });
+      .send({ qrToken: reissuedNew.qrToken, gateId: gateAId });
     expect(refundedScan.body.data.result).toBe('REFUNDED');
 
     // Over-refund attempt rejected
@@ -285,8 +312,8 @@ describe('E2E & Integration: EventFlow OS Complete Platform', () => {
       .post('/api/v1/refunds')
       .set('Authorization', `Bearer ${adminToken}`)
       .send({
-        bookingId: booking._id,
-        amount: booking.finalAmount + 500,
+        bookingId: regBook.body.data.booking._id,
+        amount: regBook.body.data.booking.finalAmount + 500,
         reason: 'Over-refund attempt',
       });
     expect(overRefund.status).toBe(400);

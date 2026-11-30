@@ -56,7 +56,33 @@ router.get('/dashboard', authenticate, requireRole('admin'), async (_req, res, n
         },
       ]),
       TicketModel.aggregate([
-        { $group: { _id: '$status', count: { $sum: 1 } } },
+        {
+          $match: { status: { $in: ['ISSUED', 'CHECKED_IN', 'CHECKED_OUT'] } },
+        },
+        {
+          $group: {
+            _id: null,
+            totalEligible: { $sum: { $ifNull: ['$groupSize', 1] } },
+            checkedInCount: {
+              $sum: {
+                $cond: [
+                  { $gt: [{ $size: { $ifNull: ['$members', []] } }, 0] },
+                  { $ifNull: ['$checkedInCount', 0] },
+                  { $cond: [{ $eq: ['$status', 'CHECKED_IN'] }, 1, 0] },
+                ],
+              },
+            },
+            checkedOutCount: {
+              $sum: {
+                $cond: [
+                  { $gt: [{ $size: { $ifNull: ['$members', []] } }, 0] },
+                  { $ifNull: ['$checkedOutCount', 0] },
+                  { $cond: [{ $eq: ['$status', 'CHECKED_OUT'] }, 1, 0] },
+                ],
+              },
+            },
+          },
+        },
       ]),
       CheckinModel.aggregate([
         { $match: { result: 'VALID' } },
@@ -93,11 +119,13 @@ router.get('/dashboard', authenticate, requireRole('admin'), async (_req, res, n
     const totalRefunded = bookingAgg.reduce((s, b) => s + b.refunded, 0);
     const netRevenue = Math.max(0, collectedRevenue - totalRefunded);
 
-    const ticketMap = new Map(ticketStatusAgg.map((t) => [String(t._id), t.count as number]));
-    const issuedCount = ticketMap.get('ISSUED') ?? 0;
-    const checkedInCount = ticketMap.get('CHECKED_IN') ?? 0;
-    const checkedOutCount = ticketMap.get('CHECKED_OUT') ?? 0;
-    const activeAttendees = issuedCount + checkedInCount + checkedOutCount;
+    const headcount = ticketStatusAgg[0] as
+      | { totalEligible?: number; checkedInCount?: number; checkedOutCount?: number }
+      | undefined;
+    const activeAttendees = headcount?.totalEligible ?? 0;
+    const checkedInCount = headcount?.checkedInCount ?? 0;
+    const checkedOutCount = headcount?.checkedOutCount ?? 0;
+    const issuedCount = Math.max(0, activeAttendees - checkedInCount - checkedOutCount);
     const totalEntered = checkedInCount + checkedOutCount;
     const attendancePct = activeAttendees > 0 ? Math.round((totalEntered / activeAttendees) * 1000) / 10 : 0;
 
@@ -162,9 +190,7 @@ router.get('/event-day', authenticate, requireRole('admin'), async (_req, res, n
   try {
     const [
       eventConfig,
-      checkedInCount,
-      checkedOutCount,
-      issuedCount,
+      ticketHeadcountAgg,
       gates,
       gateStats,
       devices,
@@ -176,9 +202,33 @@ router.get('/event-day', authenticate, requireRole('admin'), async (_req, res, n
       failedNotifications,
     ] = await Promise.all([
       getOrCreateEventConfig(),
-      TicketModel.countDocuments({ status: 'CHECKED_IN' }),
-      TicketModel.countDocuments({ status: 'CHECKED_OUT' }),
-      TicketModel.countDocuments({ status: 'ISSUED' }),
+      TicketModel.aggregate([
+        { $match: { status: { $in: ['ISSUED', 'CHECKED_IN', 'CHECKED_OUT'] } } },
+        {
+          $group: {
+            _id: null,
+            totalEligible: { $sum: { $ifNull: ['$groupSize', 1] } },
+            checkedInCount: {
+              $sum: {
+                $cond: [
+                  { $gt: [{ $size: { $ifNull: ['$members', []] } }, 0] },
+                  { $ifNull: ['$checkedInCount', 0] },
+                  { $cond: [{ $eq: ['$status', 'CHECKED_IN'] }, 1, 0] },
+                ],
+              },
+            },
+            checkedOutCount: {
+              $sum: {
+                $cond: [
+                  { $gt: [{ $size: { $ifNull: ['$members', []] } }, 0] },
+                  { $ifNull: ['$checkedOutCount', 0] },
+                  { $cond: [{ $eq: ['$status', 'CHECKED_OUT'] }, 1, 0] },
+                ],
+              },
+            },
+          },
+        },
+      ]),
       GateModel.find().sort({ code: 1 }).lean(),
       CheckinModel.aggregate([
         {
@@ -207,7 +257,13 @@ router.get('/event-day', authenticate, requireRole('admin'), async (_req, res, n
         .lean(),
     ]);
 
-    const totalEligible = checkedInCount + checkedOutCount + issuedCount;
+    const headcount = ticketHeadcountAgg[0] as
+      | { totalEligible?: number; checkedInCount?: number; checkedOutCount?: number }
+      | undefined;
+    const totalEligible = headcount?.totalEligible ?? 0;
+    const checkedInCount = headcount?.checkedInCount ?? 0;
+    const checkedOutCount = headcount?.checkedOutCount ?? 0;
+    const issuedCount = Math.max(0, totalEligible - checkedInCount - checkedOutCount);
     const totalEntered = checkedInCount + checkedOutCount;
     const checkinPercentage = totalEligible > 0 ? Math.round((totalEntered / totalEligible) * 1000) / 10 : 0;
 

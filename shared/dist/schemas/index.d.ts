@@ -100,17 +100,17 @@ export declare const createBookingSchema: z.ZodObject<{
     primaryContact: z.ZodObject<{
         fullName: z.ZodString;
         mobile: z.ZodEffects<z.ZodString, string, unknown>;
-        email: z.ZodString;
+        email: z.ZodUnion<[z.ZodOptional<z.ZodString>, z.ZodLiteral<"">]>;
     }, "strip", z.ZodTypeAny, {
-        email: string;
         fullName: string;
         mobile: string;
+        email?: string | undefined;
     }, {
-        email: string;
         fullName: string;
+        email?: string | undefined;
         mobile?: unknown;
     }>;
-    attendees: z.ZodArray<z.ZodObject<{
+    attendees: z.ZodOptional<z.ZodArray<z.ZodObject<{
         ticketTypeId: z.ZodString;
         fullName: z.ZodString;
         age: z.ZodOptional<z.ZodNumber>;
@@ -131,7 +131,7 @@ export declare const createBookingSchema: z.ZodObject<{
         age?: number | undefined;
         mobile?: unknown;
         customFields?: Record<string, string | number | boolean> | undefined;
-    }>, "many">;
+    }>, "many">>;
     promoCode: z.ZodEffects<z.ZodNullable<z.ZodOptional<z.ZodString>>, string | undefined, string | null | undefined>;
     whatsappOptIn: z.ZodDefault<z.ZodBoolean>;
     acceptedTerms: z.ZodLiteral<true>;
@@ -139,40 +139,40 @@ export declare const createBookingSchema: z.ZodObject<{
 }, "strip", z.ZodTypeAny, {
     reservationId: string;
     primaryContact: {
-        email: string;
-        fullName: string;
-        mobile: string;
-    };
-    attendees: {
-        ticketTypeId: string;
         fullName: string;
         mobile: string;
         email?: string | undefined;
-        age?: number | undefined;
-        customFields?: Record<string, string | number | boolean> | undefined;
-    }[];
+    };
     whatsappOptIn: boolean;
     acceptedTerms: true;
     promoCode?: string | undefined;
     idempotencyKey?: string | undefined;
+    attendees?: {
+        ticketTypeId: string;
+        fullName: string;
+        mobile: string;
+        email?: string | undefined;
+        age?: number | undefined;
+        customFields?: Record<string, string | number | boolean> | undefined;
+    }[] | undefined;
 }, {
     reservationId: string;
     primaryContact: {
-        email: string;
         fullName: string;
+        email?: string | undefined;
         mobile?: unknown;
     };
-    attendees: {
+    acceptedTerms: true;
+    promoCode?: string | null | undefined;
+    idempotencyKey?: string | undefined;
+    attendees?: {
         ticketTypeId: string;
         fullName: string;
         email?: string | undefined;
         age?: number | undefined;
         mobile?: unknown;
         customFields?: Record<string, string | number | boolean> | undefined;
-    }[];
-    acceptedTerms: true;
-    promoCode?: string | null | undefined;
-    idempotencyKey?: string | undefined;
+    }[] | undefined;
     whatsappOptIn?: boolean | undefined;
 }>;
 export type CreateBookingInput = z.infer<typeof createBookingSchema>;

@@ -24,6 +24,14 @@ export async function seedInitialDeploymentData() {
     }
     // 2. Event configuration (Night of Devotion — Nirantaram Sanatanam)
     const eventConfig = await getOrCreateEventConfig();
+    const hasLegacyAgeOrEmail = eventConfig.registrationFields.some((f) => f.key === 'age' || f.key === 'email');
+    if (hasLegacyAgeOrEmail || eventConfig.notifications.emailEnabled) {
+        eventConfig.registrationFields = eventConfig.registrationFields
+            .filter((f) => f.key !== 'age' && f.key !== 'email')
+            .map((f) => (f.key === 'mobile' ? { ...f, label: 'Phone Number (WhatsApp)' } : f));
+        eventConfig.notifications.emailEnabled = false;
+        await eventConfig.save();
+    }
     // 3. Ticket Categories (Regular & Premium)
     const existingTypes = await TicketTypeModel.countDocuments();
     let regularTypeId;

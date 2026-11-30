@@ -1,5 +1,17 @@
 import mongoose, { type Document } from 'mongoose';
 import { type TicketStatus } from '@eventflow/shared';
+export interface ITicketMember {
+    attendeeId: mongoose.Types.ObjectId;
+    fullName: string;
+    mobile: string;
+    ticketTypeId: mongoose.Types.ObjectId;
+    ticketTypeName: string;
+    checkedIn: boolean;
+    checkedOut: boolean;
+    checkedInAt?: Date;
+    checkedOutAt?: Date;
+    status: 'ACTIVE' | 'CANCELLED' | 'REFUNDED';
+}
 export interface ITicket extends Document {
     ticketId: string;
     secureReference: string;
@@ -7,11 +19,16 @@ export interface ITicket extends Document {
     bookingReference: string;
     attendeeId: mongoose.Types.ObjectId;
     ticketTypeId: mongoose.Types.ObjectId;
+    ticketTypeIds?: mongoose.Types.ObjectId[];
     ticketTypeName: string;
     ticketTypeCode: string;
     eventCode: string;
     attendeeName: string;
     attendeeMobile: string;
+    groupSize: number;
+    checkedInCount: number;
+    checkedOutCount: number;
+    members: ITicketMember[];
     qrToken: string;
     qrTokenHash: string;
     status: TicketStatus;

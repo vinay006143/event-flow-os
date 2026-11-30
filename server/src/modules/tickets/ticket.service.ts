@@ -38,60 +38,101 @@ export async function issueTicketsForPaidBooking(bookingId: string): Promise<ITi
       status: 'ACTIVE',
     }).sort({ attendeeIndex: 1 });
 
-    const issuedTickets: ITicket[] = [];
-
-    for (const attendee of attendees) {
-      let ticket = await TicketModel.findOne({
-        attendeeId: attendee._id,
-        status: { $in: ['ISSUED', 'CHECKED_IN'] },
-      });
-
-      if (!ticket) {
-        const ticketId = generateTicketId(eventConfig.eventCode);
-        const secureReference = randomToken(16);
-        const { token, tokenHash } = signQrToken(ticketId, eventConfig.eventCode);
-
-        ticket = await TicketModel.create({
-          ticketId,
-          secureReference,
-          bookingId: booking._id,
-          bookingReference: booking.bookingReference,
-          attendeeId: attendee._id,
-          ticketTypeId: attendee.ticketTypeId,
-          ticketTypeName: attendee.ticketTypeName,
-          ticketTypeCode: attendee.ticketTypeCode,
-          eventCode: eventConfig.eventCode,
-          attendeeName: attendee.fullName,
-          attendeeMobile: attendee.mobile,
-          qrToken: token,
-          qrTokenHash: tokenHash,
-          status: 'ISSUED',
-          issuedAt: new Date(),
-        });
-      }
-
-      if (!ticket.pdfStorageKey || !ticket.imageStorageKey) {
-        const [pdfBuf, pngBuf] = await Promise.all([
-          renderTicketPdf(ticket, eventConfig),
-          renderTicketPng(ticket, eventConfig, attendee.age),
-        ]);
-        const pdfKey = await storageService.putObject(
-          `tickets/${booking.bookingReference}/${ticket.ticketId}.pdf`,
-          pdfBuf,
-          'application/pdf',
-        );
-        const imgKey = await storageService.putObject(
-          `tickets/${booking.bookingReference}/${ticket.ticketId}-minimal-8x14.png`,
-          pngBuf,
-          'image/png',
-        );
-        ticket.pdfStorageKey = pdfKey;
-        ticket.imageStorageKey = imgKey;
-        await ticket.save();
-      }
-
-      issuedTickets.push(ticket);
+    if (attendees.length === 0) {
+      booking.ticketGenerationStatus = 'COMPLETED';
+      booking.ticketsIssuedAt = booking.ticketsIssuedAt ?? new Date();
+      await booking.save();
+      return [];
     }
+
+    // Generate ONE group ticket covering all attendees in the booking
+    let ticket = await TicketModel.findOne({
+      bookingId: booking._id,
+      status: { $in: ['ISSUED', 'CHECKED_IN', 'CHECKED_OUT'] },
+    });
+
+    if (!ticket) {
+      const primaryAttendee = attendees[0]!;
+      const groupSize = attendees.length;
+      const ticketId = generateTicketId(eventConfig.eventCode);
+      const secureReference = randomToken(16);
+      const { token, tokenHash } = signQrToken(ticketId, eventConfig.eventCode);
+
+      const categoryCounts = new Map<string, { id: typeof primaryAttendee.ticketTypeId; name: string; count: number }>();
+      for (const att of attendees) {
+        const key = String(att.ticketTypeId);
+        const existing = categoryCounts.get(key);
+        if (existing) {
+          existing.count += 1;
+        } else {
+          categoryCounts.set(key, { id: att.ticketTypeId, name: att.ticketTypeName, count: 1 });
+        }
+      }
+      const catValues = Array.from(categoryCounts.values());
+      const groupCategoryName =
+        catValues.length === 1
+          ? catValues[0]!.name
+          : catValues.map((c) => `${c.count}x ${c.name.split('(')[0]!.trim()}`).join(' + ');
+
+      const displayHolderName =
+        groupSize > 1
+          ? `${booking.primaryContact.fullName} (Group of ${groupSize})`
+          : primaryAttendee.fullName;
+
+      ticket = await TicketModel.create({
+        ticketId,
+        secureReference,
+        bookingId: booking._id,
+        bookingReference: booking.bookingReference,
+        attendeeId: primaryAttendee._id,
+        ticketTypeId: primaryAttendee.ticketTypeId,
+        ticketTypeIds: catValues.map((c) => c.id),
+        ticketTypeName: groupCategoryName,
+        ticketTypeCode: catValues.length > 1 ? 'GROUP' : primaryAttendee.ticketTypeCode,
+        eventCode: eventConfig.eventCode,
+        attendeeName: displayHolderName,
+        attendeeMobile: booking.primaryContact.mobile || primaryAttendee.mobile,
+        groupSize,
+        checkedInCount: 0,
+        checkedOutCount: 0,
+        members: attendees.map((a) => ({
+          attendeeId: a._id,
+          fullName: a.fullName,
+          mobile: a.mobile,
+          ticketTypeId: a.ticketTypeId,
+          ticketTypeName: a.ticketTypeName,
+          checkedIn: false,
+          checkedOut: false,
+          status: 'ACTIVE' as const,
+        })),
+        qrToken: token,
+        qrTokenHash: tokenHash,
+        status: 'ISSUED',
+        issuedAt: new Date(),
+      });
+    }
+
+    if (!ticket.pdfStorageKey || !ticket.imageStorageKey) {
+      const [pdfBuf, pngBuf] = await Promise.all([
+        renderTicketPdf(ticket, eventConfig),
+        renderTicketPng(ticket, eventConfig),
+      ]);
+      const pdfKey = await storageService.putObject(
+        `tickets/${booking.bookingReference}/${ticket.ticketId}.pdf`,
+        pdfBuf,
+        'application/pdf',
+      );
+      const imgKey = await storageService.putObject(
+        `tickets/${booking.bookingReference}/${ticket.ticketId}-minimal-8x14.png`,
+        pngBuf,
+        'image/png',
+      );
+      ticket.pdfStorageKey = pdfKey;
+      ticket.imageStorageKey = imgKey;
+      await ticket.save();
+    }
+
+    const issuedTickets: ITicket[] = [ticket];
 
     booking.ticketGenerationStatus = 'COMPLETED';
     booking.ticketsIssuedAt = booking.ticketsIssuedAt ?? new Date();
@@ -204,11 +245,25 @@ export async function reissueTicket(
     bookingReference: oldTicket.bookingReference,
     attendeeId: oldTicket.attendeeId,
     ticketTypeId: oldTicket.ticketTypeId,
+    ticketTypeIds: oldTicket.ticketTypeIds,
     ticketTypeName: oldTicket.ticketTypeName,
     ticketTypeCode: oldTicket.ticketTypeCode,
     eventCode: eventConfig.eventCode,
     attendeeName: oldTicket.attendeeName,
     attendeeMobile: oldTicket.attendeeMobile,
+    groupSize: oldTicket.groupSize ?? 1,
+    checkedInCount: 0,
+    checkedOutCount: 0,
+    members: (oldTicket.members ?? []).map((m) => ({
+      attendeeId: m.attendeeId,
+      fullName: m.fullName,
+      mobile: m.mobile,
+      ticketTypeId: m.ticketTypeId,
+      ticketTypeName: m.ticketTypeName,
+      checkedIn: false,
+      checkedOut: false,
+      status: m.status ?? 'ACTIVE',
+    })),
     qrToken: token,
     qrTokenHash: tokenHash,
     status: 'ISSUED',

@@ -65,7 +65,7 @@ export function MyTicketsPage() {
         bookingReference: bookingRef,
         retrievalSessionToken: sessionData.retrievalSessionToken,
       });
-      toast.success('Tickets queued for WhatsApp & Email resend');
+      toast.success('Tickets queued for WhatsApp resend');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Resend failed');
     }
@@ -148,7 +148,7 @@ export function MyTicketsPage() {
                   </div>
                 </div>
                 <Button variant="outline" size="sm" onClick={() => handleResend(String(b.bookingReference))}>
-                  <Send className="h-3.5 w-3.5" /> Resend via WhatsApp & Email
+                  <Send className="h-3.5 w-3.5" /> Resend via WhatsApp
                 </Button>
               </div>
 

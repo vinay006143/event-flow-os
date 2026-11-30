@@ -59,7 +59,7 @@ export async function generateQrPngBuffer(qrToken) {
  * Renders the 8:14 (960x1680) collector pass PNG with a divine Shiva header banner,
  * clean cream ticket card body (zero text overlap/overflow), and crisp gate QR stub.
  */
-export async function renderTicketPng(ticket, event, attendeeAge) {
+export async function renderTicketPng(ticket, event, _attendeeAge) {
     const [qrPng, godBgBase64] = await Promise.all([
         generateQrPngBuffer(ticket.qrToken),
         getGodBackdropBase64(),
@@ -76,7 +76,9 @@ export async function renderTicketPng(ticket, event, attendeeAge) {
     const ticketTypeDisplay = ticket.ticketTypeName.length > 36 ? `${ticket.ticketTypeName.slice(0, 34)}...` : ticket.ticketTypeName;
     const rawMob = ticket.attendeeMobile || '';
     const maskedMobile = rawMob.length > 4 ? `${'*'.repeat(Math.max(4, rawMob.length - 4))}${rawMob.slice(-4)}` : rawMob || 'Verified';
-    const ageText = attendeeAge ? `${attendeeAge} yrs` : 'Admit 1';
+    const groupCount = ticket.groupSize && ticket.groupSize > 1 ? ticket.groupSize : 1;
+    const ageText = groupCount > 1 ? `Group of ${groupCount}` : 'Admit 1';
+    const admitFooterText = groupCount > 1 ? `GROUP PASS (${groupCount} MEMBERS)` : 'ADMIT ONE';
     const doorsRaw = event.doorsOpenTime || '4:30 PM IST';
     const dateLine = `${formattedDate} • Gates ${doorsRaw}`;
     const dateLineSafe = dateLine.length > 46 ? formattedDate : dateLine;
@@ -180,7 +182,7 @@ export async function renderTicketPng(ticket, event, attendeeAge) {
 
       <!-- Ticket ID & Booking Reference -->
       <text x="480" y="1444" text-anchor="middle" fill="#0F172A" font-family="Courier New, monospace" font-size="31" font-weight="bold" letter-spacing="3">${escapeXml(ticket.ticketId)}</text>
-      <text x="480" y="1484" text-anchor="middle" fill="#57534E" font-family="Arial, sans-serif" font-size="18" font-weight="bold" letter-spacing="1">BOOKING REF: ${escapeXml(ticket.bookingReference)} • ADMIT ONE</text>
+      <text x="480" y="1484" text-anchor="middle" fill="#57534E" font-family="Arial, sans-serif" font-size="18" font-weight="bold" letter-spacing="1">BOOKING REF: ${escapeXml(ticket.bookingReference)} • ${escapeXml(admitFooterText)}</text>
 
       <!-- 5. Luxury Navy Footer -->
       <text x="480" y="1572" text-anchor="middle" fill="#FDE047" font-family="Arial, sans-serif" font-size="19" font-weight="bold" letter-spacing="3">${escapeXml((event.subtitle || 'NIRANTARAM SANATANAM').toUpperCase())} • RAJAMAHENDRAVARAM</text>

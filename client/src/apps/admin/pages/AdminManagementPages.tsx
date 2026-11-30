@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertOctagon, Download, Image as ImageIcon, KeyRound, Mail, MessageSquare, Paperclip, Pencil, Plus, RefreshCw, Send, ShieldAlert, Trash2, X } from 'lucide-react';
+import { AlertOctagon, Download, Image as ImageIcon, KeyRound, MessageSquare, Paperclip, Pencil, Plus, RefreshCw, Send, ShieldAlert, Trash2, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../../../services/api';
 import { clearSavedCredentials } from '../../../lib/credentialVault';
@@ -1106,11 +1106,8 @@ export function AdminPromoCodesPage() {
 }
 
 export function AdminNotificationsPage() {
-  const [channelFilter, setChannelFilter] = useState<'ALL' | 'WHATSAPP' | 'EMAIL'>('ALL');
   const [audience, setAudience] = useState<'ALL_ACTIVE' | 'CHECKED_IN' | 'NOT_CHECKED_IN' | 'TICKET_TYPE'>('ALL_ACTIVE');
   const [ticketTypeId, setTicketTypeId] = useState('');
-  const [sendWhatsApp, setSendWhatsApp] = useState(true);
-  const [sendEmail, setSendEmail] = useState(true);
   const [subject, setSubject] = useState('');
   const [message, setMessage] = useState('');
   const [attachmentFile, setAttachmentFile] = useState<{
@@ -1123,11 +1120,8 @@ export function AdminNotificationsPage() {
   const [sending, setSending] = useState(false);
 
   const { data, refetch } = useQuery({
-    queryKey: ['admin-notifications', channelFilter],
-    queryFn: async () => {
-      const qs = channelFilter === 'ALL' ? '' : `?channel=${channelFilter}`;
-      return (await api.get(`/notifications${qs}`)).data;
-    },
+    queryKey: ['admin-notifications'],
+    queryFn: async () => (await api.get('/notifications')).data,
   });
 
   const { data: ticketTypes } = useQuery({
@@ -1199,14 +1193,6 @@ export function AdminNotificationsPage() {
 
   const sendBroadcast = async (e: React.FormEvent) => {
     e.preventDefault();
-    const channels: Array<'WHATSAPP' | 'EMAIL'> = [];
-    if (sendWhatsApp) channels.push('WHATSAPP');
-    if (sendEmail) channels.push('EMAIL');
-
-    if (channels.length === 0) {
-      toast.error('Select at least WhatsApp or Email channel');
-      return;
-    }
     if (audience === 'TICKET_TYPE' && !ticketTypeId) {
       toast.error('Select a ticket category for this audience');
       return;
@@ -1227,7 +1213,7 @@ export function AdminNotificationsPage() {
 
     if (
       !window.confirm(
-        `Send this broadcast${attachmentPayload ? ' with image attachment' : ''} via ${channels.join(' & ')} to ${preview?.attendeeCount ?? 0} confirmed attendee(s)?`,
+        `Send this WhatsApp broadcast${attachmentPayload ? ' with image attachment' : ''} to ${preview?.uniqueWhatsAppCount ?? preview?.attendeeCount ?? 0} confirmed attendee(s)?`,
       )
     ) {
       return;
@@ -1236,7 +1222,7 @@ export function AdminNotificationsPage() {
     setSending(true);
     try {
       const res = await api.post('/notifications/broadcast', {
-        channels,
+        channels: ['WHATSAPP'],
         audience,
         ticketTypeId: audience === 'TICKET_TYPE' ? ticketTypeId : undefined,
         subject,
@@ -1245,7 +1231,7 @@ export function AdminNotificationsPage() {
       });
       const stats = res.data.data;
       toast.success(
-        `Dispatched${stats.attachment ? ` (${stats.attachment.filename})` : ''}! WhatsApp sent: ${stats.whatsapp.sent}/${stats.whatsapp.attempted} • Email sent: ${stats.email.sent}/${stats.email.attempted}`,
+        `Dispatched${stats.attachment ? ` (${stats.attachment.filename})` : ''}! WhatsApp sent: ${stats.whatsapp.sent}/${stats.whatsapp.attempted}`,
       );
       setSubject('');
       setMessage('');
@@ -1266,9 +1252,9 @@ export function AdminNotificationsPage() {
       <Card className="p-5 sm:p-6 space-y-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-lg font-bold text-stone-900">Send Message to Attendees (WhatsApp &amp; Email)</h2>
+            <h2 className="text-lg font-bold text-stone-900">Send WhatsApp Broadcast to Attendees</h2>
             <p className="text-xs text-stone-500">
-              Compose an announcement and deliver directly to confirmed attendees. Supports{' '}
+              Compose a WhatsApp announcement (with optional image flyer) and deliver directly to confirmed attendees. Supports{' '}
               <code className="rounded bg-stone-100 px-1 py-0.5 text-[11px]">{'{{name}}'}</code>,{' '}
               <code className="rounded bg-stone-100 px-1 py-0.5 text-[11px]">{'{{ticketId}}'}</code>,{' '}
               <code className="rounded bg-stone-100 px-1 py-0.5 text-[11px]">{'{{bookingRef}}'}</code>.
@@ -1279,15 +1265,12 @@ export function AdminNotificationsPage() {
               <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-emerald-800">
                 WhatsApp Mode: {String(preview.whatsappMode)}
               </span>
-              <span className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-sky-800">
-                Email Mode: {String(preview.emailMode)}
-              </span>
             </div>
           )}
         </div>
 
         <form onSubmit={sendBroadcast} className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <div>
               <label className="mb-1 block text-xs font-medium text-stone-700">Target Audience</label>
               <Select
@@ -1313,26 +1296,11 @@ export function AdminNotificationsPage() {
               </div>
             )}
 
-            <div className="sm:col-span-2 flex flex-wrap items-end gap-3">
-              <label className="flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3.5 text-xs font-semibold text-stone-800">
-                <input
-                  type="checkbox"
-                  checked={sendWhatsApp}
-                  onChange={(e) => setSendWhatsApp(e.target.checked)}
-                />
+            <div className="flex items-end">
+              <div className="flex min-h-[42px] items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-900">
                 <MessageSquare className="h-4 w-4 text-emerald-700" />
-                Send WhatsApp ({preview?.uniqueWhatsAppCount ?? 0})
-              </label>
-
-              <label className="flex min-h-[42px] cursor-pointer items-center gap-2 rounded-xl border border-stone-200 bg-stone-50 px-3.5 text-xs font-semibold text-stone-800">
-                <input
-                  type="checkbox"
-                  checked={sendEmail}
-                  onChange={(e) => setSendEmail(e.target.checked)}
-                />
-                <Mail className="h-4 w-4 text-sky-700" />
-                Send Email ({preview?.uniqueEmailCount ?? 0})
-              </label>
+                WhatsApp Recipients: {preview?.uniqueWhatsAppCount ?? 0}
+              </div>
             </div>
           </div>
 
@@ -1350,7 +1318,7 @@ export function AdminNotificationsPage() {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-stone-700">Message Title / Email Subject</label>
+            <label className="mb-1 block text-xs font-medium text-stone-700">Message Title</label>
             <Input
               required
               minLength={2}
@@ -1361,12 +1329,12 @@ export function AdminNotificationsPage() {
           </div>
 
           <div>
-            <label className="mb-1 block text-xs font-medium text-stone-700">Message Body (WhatsApp &amp; Email Content)</label>
+            <label className="mb-1 block text-xs font-medium text-stone-700">WhatsApp Message Body</label>
             <textarea
               required
               minLength={5}
               rows={4}
-              placeholder="Namaste {{name}}, write your message to all attendees..."
+              placeholder="Namaste {{name}}, write your WhatsApp message to all attendees..."
               value={message}
               onChange={(e) => setMessage(e.target.value)}
               className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-600/20"
@@ -1378,7 +1346,7 @@ export function AdminNotificationsPage() {
               <div className="flex items-center gap-2">
                 <ImageIcon className="h-4 w-4 text-amber-700" />
                 <span className="text-xs font-semibold text-stone-800">
-                  Image Attachment (Optional — attached to Email &amp; WhatsApp)
+                  Image Attachment (Optional — sent on WhatsApp)
                 </span>
               </div>
               {(attachmentFile || attachmentUrl.trim()) && (
@@ -1437,7 +1405,7 @@ export function AdminNotificationsPage() {
                   </div>
                   <div className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
                     <Paperclip className="h-3 w-3" />
-                    Attached to WhatsApp &amp; Email
+                    Attached to WhatsApp
                   </div>
                 </div>
               </div>
@@ -1450,7 +1418,7 @@ export function AdminNotificationsPage() {
             </span>
             <Button type="submit" disabled={sending || !preview?.attendeeCount}>
               <Send className="h-4 w-4" />
-              {sending ? 'Sending Broadcast...' : 'Send Broadcast Message'}
+              {sending ? 'Sending WhatsApp...' : 'Send WhatsApp Broadcast'}
             </Button>
           </div>
         </form>
@@ -1459,21 +1427,8 @@ export function AdminNotificationsPage() {
       {/* 2. Delivery Logs Table */}
       <Card className="overflow-x-auto">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 px-4 py-3">
-          <h3 className="text-sm font-bold text-stone-900">Message &amp; Ticket Delivery Logs</h3>
-          <div className="flex gap-1.5 text-xs">
-            {(['ALL', 'WHATSAPP', 'EMAIL'] as const).map((ch) => (
-              <button
-                key={ch}
-                type="button"
-                onClick={() => setChannelFilter(ch)}
-                className={`rounded-lg px-2.5 py-1 font-semibold ${
-                  channelFilter === ch ? 'bg-amber-700 text-white' : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
-                }`}
-              >
-                {ch}
-              </button>
-            ))}
-          </div>
+          <h3 className="text-sm font-bold text-stone-900">WhatsApp &amp; Ticket Delivery Logs</h3>
+          <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">WhatsApp Only</span>
         </div>
         <table className="w-full text-left text-sm">
           <thead className="border-b border-stone-200 bg-stone-50 text-xs uppercase text-stone-500">

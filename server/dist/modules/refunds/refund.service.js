@@ -108,10 +108,25 @@ export async function processRefund(params, actor, req) {
                 ticket.status = 'REFUNDED';
                 ticket.revokedAt = new Date();
                 ticket.revokedReason = `Refunded (${refundReference})`;
+                if (ticket.members && ticket.members.length > 0) {
+                    for (const m of ticket.members) {
+                        m.status = 'REFUNDED';
+                    }
+                }
                 await ticket.save();
-                await AttendeeModel.updateOne({ _id: ticket.attendeeId }, { $set: { status: 'REFUNDED' } });
-                if (eventConfig.operations.restoreInventoryOnRefund) {
-                    await TicketTypeModel.updateOne({ _id: ticket.ticketTypeId, soldQuantity: { $gte: 1 } }, { $inc: { soldQuantity: -1 } });
+                if (ticket.members && ticket.members.length > 0) {
+                    await AttendeeModel.updateMany({ _id: { $in: ticket.members.map((m) => m.attendeeId) } }, { $set: { status: 'REFUNDED' } });
+                    if (eventConfig.operations.restoreInventoryOnRefund) {
+                        for (const m of ticket.members) {
+                            await TicketTypeModel.updateOne({ _id: m.ticketTypeId, soldQuantity: { $gte: 1 } }, { $inc: { soldQuantity: -1 } });
+                        }
+                    }
+                }
+                else {
+                    await AttendeeModel.updateOne({ _id: ticket.attendeeId }, { $set: { status: 'REFUNDED' } });
+                    if (eventConfig.operations.restoreInventoryOnRefund) {
+                        await TicketTypeModel.updateOne({ _id: ticket.ticketTypeId, soldQuantity: { $gte: 1 } }, { $inc: { soldQuantity: -1 } });
+                    }
                 }
             }
         }
@@ -158,10 +173,24 @@ export async function cancelBookingOrTicket(params, actor, req) {
         ticket.status = 'CANCELLED';
         ticket.revokedAt = new Date();
         ticket.revokedReason = params.reason;
+        if (ticket.members && ticket.members.length > 0) {
+            for (const m of ticket.members)
+                m.status = 'CANCELLED';
+        }
         await ticket.save();
-        await AttendeeModel.updateOne({ _id: ticket.attendeeId }, { $set: { status: 'CANCELLED' } });
-        if (eventConfig.operations.restoreInventoryOnCancel) {
-            await TicketTypeModel.updateOne({ _id: ticket.ticketTypeId, soldQuantity: { $gte: 1 } }, { $inc: { soldQuantity: -1 } });
+        if (ticket.members && ticket.members.length > 0) {
+            await AttendeeModel.updateMany({ _id: { $in: ticket.members.map((m) => m.attendeeId) } }, { $set: { status: 'CANCELLED' } });
+            if (eventConfig.operations.restoreInventoryOnCancel) {
+                for (const m of ticket.members) {
+                    await TicketTypeModel.updateOne({ _id: m.ticketTypeId, soldQuantity: { $gte: 1 } }, { $inc: { soldQuantity: -1 } });
+                }
+            }
+        }
+        else {
+            await AttendeeModel.updateOne({ _id: ticket.attendeeId }, { $set: { status: 'CANCELLED' } });
+            if (eventConfig.operations.restoreInventoryOnCancel) {
+                await TicketTypeModel.updateOne({ _id: ticket.ticketTypeId, soldQuantity: { $gte: 1 } }, { $inc: { soldQuantity: -1 } });
+            }
         }
         await recordAudit({
             actorId: actor.id,
@@ -184,10 +213,24 @@ export async function cancelBookingOrTicket(params, actor, req) {
         ticket.status = 'CANCELLED';
         ticket.revokedAt = new Date();
         ticket.revokedReason = params.reason;
+        if (ticket.members && ticket.members.length > 0) {
+            for (const m of ticket.members)
+                m.status = 'CANCELLED';
+        }
         await ticket.save();
-        await AttendeeModel.updateOne({ _id: ticket.attendeeId }, { $set: { status: 'CANCELLED' } });
-        if (eventConfig.operations.restoreInventoryOnCancel) {
-            await TicketTypeModel.updateOne({ _id: ticket.ticketTypeId, soldQuantity: { $gte: 1 } }, { $inc: { soldQuantity: -1 } });
+        if (ticket.members && ticket.members.length > 0) {
+            await AttendeeModel.updateMany({ _id: { $in: ticket.members.map((m) => m.attendeeId) } }, { $set: { status: 'CANCELLED' } });
+            if (eventConfig.operations.restoreInventoryOnCancel) {
+                for (const m of ticket.members) {
+                    await TicketTypeModel.updateOne({ _id: m.ticketTypeId, soldQuantity: { $gte: 1 } }, { $inc: { soldQuantity: -1 } });
+                }
+            }
+        }
+        else {
+            await AttendeeModel.updateOne({ _id: ticket.attendeeId }, { $set: { status: 'CANCELLED' } });
+            if (eventConfig.operations.restoreInventoryOnCancel) {
+                await TicketTypeModel.updateOne({ _id: ticket.ticketTypeId, soldQuantity: { $gte: 1 } }, { $inc: { soldQuantity: -1 } });
+            }
         }
     }
     const updatedBooking = await transitionBookingStatus(String(booking._id), 'CANCELLED', {

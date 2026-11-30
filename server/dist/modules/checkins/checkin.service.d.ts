@@ -2,19 +2,36 @@ import type { Request } from 'express';
 import type { CheckinResult } from '@eventflow/shared';
 import { type ITicket } from '../tickets/ticket.model.js';
 import type { AuthenticatedUser } from '../../middleware/auth.middleware.js';
+export interface TicketMemberView {
+    attendeeId: string;
+    fullName: string;
+    ticketTypeId: string;
+    ticketTypeName: string;
+    checkedIn: boolean;
+    checkedOut: boolean;
+    checkedInAt?: Date;
+    checkedOutAt?: Date;
+    status: string;
+}
+export interface TicketScanSummary {
+    ticketId: string;
+    bookingReference: string;
+    attendeeName: string;
+    ticketTypeName: string;
+    status: string;
+    groupSize: number;
+    checkedInCount: number;
+    checkedOutCount: number;
+    pendingCount: number;
+    members: TicketMemberView[];
+    checkedInAt?: Date;
+    checkedOutAt?: Date;
+}
 export interface ScanEvaluationResponse {
     admitted: boolean;
     result: CheckinResult;
     message: string;
-    ticket?: {
-        ticketId: string;
-        bookingReference: string;
-        attendeeName: string;
-        ticketTypeName: string;
-        status: string;
-        checkedInAt?: Date;
-        checkedOutAt?: Date;
-    };
+    ticket?: TicketScanSummary;
     gate?: {
         id: string;
         code: string;
@@ -29,15 +46,7 @@ export interface InspectQrResponse {
     canCheckIn: boolean;
     canCheckOut: boolean;
     recommendedAction: 'CHECK_IN' | 'CHECK_OUT' | null;
-    ticket?: {
-        ticketId: string;
-        bookingReference: string;
-        attendeeName: string;
-        ticketTypeName: string;
-        status: string;
-        checkedInAt?: Date;
-        checkedOutAt?: Date;
-    };
+    ticket?: TicketScanSummary;
     gate?: {
         id: string;
         code: string;
@@ -72,6 +81,7 @@ export declare function processTicketGateAction(params: {
     qrToken?: string;
     ticketId?: string;
     action: 'CHECK_IN' | 'CHECK_OUT';
+    memberIds?: string[];
     gateId: string;
     deviceId?: string;
     actor: AuthenticatedUser;
