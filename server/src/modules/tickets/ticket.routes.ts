@@ -18,7 +18,7 @@ import {
   revokeTicket,
   verifyMyTicketsOtp,
 } from './ticket.service.js';
-import { sendOtpNotification, dispatchBookingTicketsNotifications } from '../notifications/notification.service.js';
+import { sendOtpNotification } from '../notifications/notification.service.js';
 
 const router = Router();
 
@@ -153,8 +153,20 @@ router.post('/retrieve/resend', otpRateLimiter, async (req, res, next) => {
       throw new UnauthorizedError('Invalid or expired retrieval session');
     }
 
-    await dispatchBookingTicketsNotifications(String(booking._id));
-    sendSuccess(res, { resent: true }, { message: 'Tickets queued for resend' });
+    if (booking.status === 'PAID' && booking.ticketGenerationStatus !== 'COMPLETED') {
+      await issueTicketsForPaidBooking(String(booking._id));
+    }
+
+    const tickets = await TicketModel.find({
+      bookingId: booking._id,
+      status: { $in: ['ISSUED', 'CHECKED_IN'] },
+    }).lean();
+
+    sendSuccess(
+      res,
+      { resent: false, manualRequired: true, tickets },
+      { message: 'Tickets generated and ready for download' },
+    );
   } catch (err) {
     next(err);
   }
@@ -181,7 +193,24 @@ router.get('/', authenticate, requireRole('admin'), async (req, res, next) => {
       TicketModel.countDocuments(filter),
     ]);
 
-    sendSuccess(res, items, {
+    const bookingIds = [...new Set(items.map((t) => String(t.bookingId)).filter(Boolean))];
+    const bookings = await BookingModel.find({ _id: { $in: bookingIds } })
+      .select('whatsappShareStatus whatsappSharedAt primaryContact status')
+      .lean();
+    const bookingMap = new Map(bookings.map((b) => [String(b._id), b]));
+
+    const enriched = items.map((t) => {
+      const booking = bookingMap.get(String(t.bookingId));
+      return {
+        ...t,
+        bookingStatus: booking?.status ?? null,
+        whatsappShareStatus: booking?.whatsappShareStatus ?? 'NOT_SENT',
+        whatsappSharedAt: booking?.whatsappSharedAt ?? null,
+        primaryContactMobile: booking?.primaryContact?.mobile ?? t.attendeeMobile,
+      };
+    });
+
+    sendSuccess(res, enriched, {
       meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
     });
   } catch (err) {

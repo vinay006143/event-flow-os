@@ -99,11 +99,29 @@ describe('Unit: Crypto, QR Security & State Machine', () => {
     expect(store.get('efo_enc_vault_staff_v1')).toBeUndefined();
   });
 
-  it('formats Indian and E.164 phone numbers cleanly for Twilio WhatsApp API', async () => {
-    const { formatTwilioWhatsAppAddress } = await import('../../server/src/modules/notifications/notification.service.js');
-    expect(formatTwilioWhatsAppAddress('9876543210')).toBe('whatsapp:+919876543210');
-    expect(formatTwilioWhatsAppAddress('09876543210')).toBe('whatsapp:+919876543210');
-    expect(formatTwilioWhatsAppAddress('+91 98765 43210')).toBe('whatsapp:+919876543210');
-    expect(formatTwilioWhatsAppAddress('whatsapp:+14155238886')).toBe('whatsapp:+14155238886');
+  it('formats Indian and international phone numbers cleanly for manual wa.me links and builds prefilled messages', async () => {
+    const { formatWaMeNumber, buildManualWhatsAppMessage, buildWaMeUrl } = await import(
+      '../../server/src/modules/notifications/notification.service.js'
+    );
+    expect(formatWaMeNumber('9876543210')).toBe('919876543210');
+    expect(formatWaMeNumber('09876543210')).toBe('919876543210');
+    expect(formatWaMeNumber('+91 98765 43210')).toBe('919876543210');
+    expect(formatWaMeNumber('00919876543210')).toBe('919876543210');
+    expect(formatWaMeNumber('12345')).toBe('');
+
+    const msg = buildManualWhatsAppMessage({
+      participantName: 'Sita Devi',
+      bookingReference: 'BK-NOD-123456',
+      ticketId: 'EFO-NOD-654321',
+      eventName: 'Night of Devotion',
+      ticketLink: 'http://localhost:5173/ticket/sec-123',
+    });
+    expect(msg).toContain('Sita Devi');
+    expect(msg).toContain('EFO-NOD-654321');
+    expect(msg).toContain('BK-NOD-123456');
+    expect(msg).toContain('http://localhost:5173/ticket/sec-123');
+
+    const waUrl = buildWaMeUrl('9876543210', msg);
+    expect(waUrl).toMatch(/^https:\/\/wa\.me\/919876543210\?text=/);
   });
 });

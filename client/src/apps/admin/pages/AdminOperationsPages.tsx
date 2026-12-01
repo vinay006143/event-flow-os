@@ -1,20 +1,26 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Eye, RefreshCw, RotateCcw, Search, Send, ShieldBan } from 'lucide-react';
+import { Eye, RefreshCw, RotateCcw, Search, ShieldBan } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../../../services/api';
 import { formatCurrency } from '../../../lib/utils';
 import { Button, Card, Input, Select, StatusBadge } from '../../../components/ui/primitives';
+import { WhatsAppShareControls, WhatsAppShareStatusBadge } from '../../../components/admin/WhatsAppShareControls';
 
 export function AdminBookingsPage() {
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
+  const [whatsappShareStatus, setWhatsappShareStatus] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const { data, refetch } = useQuery({
-    queryKey: ['admin-bookings', search, status],
+    queryKey: ['admin-bookings', search, status, whatsappShareStatus],
     queryFn: async () =>
-      (await api.get(`/bookings?search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}`)).data,
+      (
+        await api.get(
+          `/bookings?search=${encodeURIComponent(search)}&status=${encodeURIComponent(status)}&whatsappShareStatus=${encodeURIComponent(whatsappShareStatus)}`,
+        )
+      ).data,
   });
 
   const { data: detail, refetch: refetchDetail } = useQuery({
@@ -22,16 +28,6 @@ export function AdminBookingsPage() {
     enabled: !!selectedId,
     queryFn: async () => (await api.get(`/bookings/${selectedId}`)).data.data,
   });
-
-  const resendNotifications = async (bookingId: string) => {
-    try {
-      await api.post(`/notifications/resend-booking/${bookingId}`);
-      toast.success('Ticket delivery notifications resent');
-      refetchDetail();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Resend failed');
-    }
-  };
 
   const recoverTickets = async (bookingId: string) => {
     try {
@@ -74,6 +70,15 @@ export function AdminBookingsPage() {
             <option value="CANCELLED">CANCELLED</option>
             <option value="REFUNDED">REFUNDED</option>
           </Select>
+          <Select
+            className="w-full sm:w-44"
+            value={whatsappShareStatus}
+            onChange={(e) => setWhatsappShareStatus(e.target.value)}
+          >
+            <option value="">All WhatsApp Status</option>
+            <option value="SENT">Sent</option>
+            <option value="NOT_SENT">Not Sent</option>
+          </Select>
         </div>
         <Button variant="outline" size="sm" onClick={() => refetch()} className="self-start sm:self-auto">
           <RefreshCw className="h-3.5 w-3.5" /> Refresh
@@ -90,28 +95,56 @@ export function AdminBookingsPage() {
               <th className="px-4 py-3">Amount</th>
               <th className="px-4 py-3">Status</th>
               <th className="px-4 py-3">Ticket Gen</th>
+              <th className="px-4 py-3">WhatsApp Status</th>
+              <th className="px-4 py-3">WhatsApp Actions</th>
               <th className="px-4 py-3">Action</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-stone-100">
-            {(data?.data || []).map((b: Record<string, unknown>) => (
-              <tr key={String(b._id)} className="hover:bg-stone-50">
-                <td className="px-4 py-3 font-mono text-xs font-bold">{String(b.bookingReference)}</td>
-                <td className="px-4 py-3">
-                  <div className="font-medium">{String((b.primaryContact as Record<string, unknown>)?.fullName)}</div>
-                  <div className="text-xs text-stone-500">{String((b.primaryContact as Record<string, unknown>)?.mobile)}</div>
-                </td>
-                <td className="px-4 py-3">{String(b.totalTickets)}</td>
-                <td className="px-4 py-3 font-semibold">{formatCurrency(Number(b.finalAmount))}</td>
-                <td className="px-4 py-3"><StatusBadge status={String(b.status)} /></td>
-                <td className="px-4 py-3"><StatusBadge status={String(b.ticketGenerationStatus)} /></td>
-                <td className="px-4 py-3">
-                  <Button size="sm" variant="outline" onClick={() => setSelectedId(String(b._id))}>
-                    <Eye className="h-3.5 w-3.5" /> Inspect
-                  </Button>
-                </td>
-              </tr>
-            ))}
+            {(data?.data || []).map((b: Record<string, unknown>) => {
+              const primaryContact = (b.primaryContact as Record<string, unknown>) || {};
+              const ticket = b.ticket as Record<string, unknown> | null;
+              return (
+                <tr key={String(b._id)} className="hover:bg-stone-50">
+                  <td className="px-4 py-3 font-mono text-xs font-bold">{String(b.bookingReference)}</td>
+                  <td className="px-4 py-3">
+                    <div className="font-medium">{String(primaryContact.fullName || '')}</div>
+                    <div className="text-xs text-stone-500">{String(primaryContact.mobile || '')}</div>
+                  </td>
+                  <td className="px-4 py-3">{String(b.totalTickets)}</td>
+                  <td className="px-4 py-3 font-semibold">{formatCurrency(Number(b.finalAmount))}</td>
+                  <td className="px-4 py-3"><StatusBadge status={String(b.status)} /></td>
+                  <td className="px-4 py-3"><StatusBadge status={String(b.ticketGenerationStatus)} /></td>
+                  <td className="px-4 py-3">
+                    <WhatsAppShareStatusBadge
+                      status={String(b.whatsappShareStatus || 'NOT_SENT')}
+                      sharedAt={b.whatsappSharedAt ? String(b.whatsappSharedAt) : null}
+                    />
+                  </td>
+                  <td className="px-4 py-3">
+                    <WhatsAppShareControls
+                      bookingId={String(b._id)}
+                      participantName={String(primaryContact.fullName || '')}
+                      mobile={String(primaryContact.mobile || '')}
+                      bookingReference={String(b.bookingReference)}
+                      ticketId={ticket ? String(ticket.ticketId) : null}
+                      secureReference={ticket ? String(ticket.secureReference) : null}
+                      groupSize={Number(b.totalTickets || 1)}
+                      whatsappShareStatus={String(b.whatsappShareStatus || 'NOT_SENT')}
+                      onStatusUpdated={() => {
+                        refetch();
+                        if (selectedId === String(b._id)) refetchDetail();
+                      }}
+                    />
+                  </td>
+                  <td className="px-4 py-3">
+                    <Button size="sm" variant="outline" onClick={() => setSelectedId(String(b._id))}>
+                      <Eye className="h-3.5 w-3.5" /> Inspect
+                    </Button>
+                  </td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </Card>
@@ -128,9 +161,6 @@ export function AdminBookingsPage() {
             <div className="flex flex-wrap gap-2">
               {detail.booking.status === 'PAID' && (
                 <>
-                  <Button size="sm" variant="outline" onClick={() => resendNotifications(detail.booking._id)}>
-                    <Send className="h-3.5 w-3.5" /> Resend Passes
-                  </Button>
                   <Button size="sm" variant="outline" onClick={() => recoverTickets(detail.booking._id)}>
                     <RefreshCw className="h-3.5 w-3.5" /> Recover/Verify Tickets
                   </Button>
@@ -141,6 +171,27 @@ export function AdminBookingsPage() {
               )}
               <Button size="sm" variant="ghost" onClick={() => setSelectedId(null)}>Close</Button>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-stone-200 bg-stone-50/70 p-3">
+            <WhatsAppShareStatusBadge
+              status={String(detail.booking.whatsappShareStatus || 'NOT_SENT')}
+              sharedAt={detail.booking.whatsappSharedAt ? String(detail.booking.whatsappSharedAt) : null}
+            />
+            <WhatsAppShareControls
+              bookingId={String(detail.booking._id)}
+              participantName={String(detail.booking.primaryContact?.fullName || '')}
+              mobile={String(detail.booking.primaryContact?.mobile || '')}
+              bookingReference={String(detail.booking.bookingReference)}
+              ticketId={detail.tickets?.[0]?.ticketId ? String(detail.tickets[0].ticketId) : null}
+              secureReference={detail.tickets?.[0]?.secureReference ? String(detail.tickets[0].secureReference) : null}
+              groupSize={Number(detail.booking.totalTickets || 1)}
+              whatsappShareStatus={String(detail.booking.whatsappShareStatus || 'NOT_SENT')}
+              onStatusUpdated={() => {
+                refetch();
+                refetchDetail();
+              }}
+            />
           </div>
 
           <div className="grid gap-4 md:grid-cols-2">
@@ -253,6 +304,8 @@ export function AdminAttendeesPage() {
               <th className="px-4 py-3">Booking Ref</th>
               <th className="px-4 py-3">Ticket ID</th>
               <th className="px-4 py-3">Ticket Status</th>
+              <th className="px-4 py-3">WhatsApp Status</th>
+              <th className="px-4 py-3">WhatsApp Share</th>
               <th className="px-4 py-3">Actions</th>
             </tr>
           </thead>
@@ -269,6 +322,25 @@ export function AdminAttendeesPage() {
                   <td className="px-4 py-3 font-mono text-xs">{String(a.bookingReference)}</td>
                   <td className="px-4 py-3 font-mono text-xs">{ticket ? String(ticket.ticketId) : '—'}</td>
                   <td className="px-4 py-3">{ticket ? <StatusBadge status={String(ticket.status)} /> : '—'}</td>
+                  <td className="px-4 py-3">
+                    <WhatsAppShareStatusBadge
+                      status={String(a.whatsappShareStatus || 'NOT_SENT')}
+                      sharedAt={a.whatsappSharedAt ? String(a.whatsappSharedAt) : null}
+                    />
+                  </td>
+                  <td className="px-4 py-3">
+                    <WhatsAppShareControls
+                      bookingId={a.bookingId ? String(a.bookingId) : null}
+                      participantName={String(a.fullName)}
+                      mobile={String(a.mobile)}
+                      bookingReference={String(a.bookingReference)}
+                      ticketId={ticket ? String(ticket.ticketId) : null}
+                      secureReference={ticket ? String(ticket.secureReference) : null}
+                      groupSize={ticket ? Number(ticket.groupSize || 1) : 1}
+                      whatsappShareStatus={String(a.whatsappShareStatus || 'NOT_SENT')}
+                      onStatusUpdated={() => refetch()}
+                    />
+                  </td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-1.5">
                       <Button size="sm" variant="outline" onClick={() => startEdit(a)}>
@@ -325,6 +397,8 @@ export function AdminTicketsPage() {
               <th className="px-4 py-3">Category</th>
               <th className="px-4 py-3">Booking</th>
               <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3">WhatsApp Status</th>
+              <th className="px-4 py-3">WhatsApp Share</th>
               <th className="px-4 py-3">Actions</th>
             </tr>
           </thead>
@@ -332,10 +406,32 @@ export function AdminTicketsPage() {
             {(data?.data || []).map((t: Record<string, unknown>) => (
               <tr key={String(t._id)}>
                 <td className="px-4 py-3 font-mono text-xs font-bold">{String(t.ticketId)}</td>
-                <td className="px-4 py-3">{String(t.attendeeName)}</td>
+                <td className="px-4 py-3">
+                  <div>{String(t.attendeeName)}</div>
+                  <div className="text-xs text-stone-500">{String(t.primaryContactMobile || t.attendeeMobile || '')}</div>
+                </td>
                 <td className="px-4 py-3">{String(t.ticketTypeName)}</td>
                 <td className="px-4 py-3 font-mono text-xs">{String(t.bookingReference)}</td>
                 <td className="px-4 py-3"><StatusBadge status={String(t.status)} /></td>
+                <td className="px-4 py-3">
+                  <WhatsAppShareStatusBadge
+                    status={String(t.whatsappShareStatus || 'NOT_SENT')}
+                    sharedAt={t.whatsappSharedAt ? String(t.whatsappSharedAt) : null}
+                  />
+                </td>
+                <td className="px-4 py-3">
+                  <WhatsAppShareControls
+                    bookingId={t.bookingId ? String(t.bookingId) : null}
+                    participantName={String(t.attendeeName)}
+                    mobile={String(t.primaryContactMobile || t.attendeeMobile || '')}
+                    bookingReference={String(t.bookingReference)}
+                    ticketId={String(t.ticketId)}
+                    secureReference={t.secureReference ? String(t.secureReference) : null}
+                    groupSize={Number(t.groupSize || 1)}
+                    whatsappShareStatus={String(t.whatsappShareStatus || 'NOT_SENT')}
+                    onStatusUpdated={() => refetch()}
+                  />
+                </td>
                 <td className="px-4 py-3 flex gap-2">
                   {(t.status === 'ISSUED' || t.status === 'CHECKED_OUT') && (
                     <Button size="sm" variant="danger" onClick={() => revoke(String(t._id))}>

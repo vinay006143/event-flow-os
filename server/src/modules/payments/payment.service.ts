@@ -6,7 +6,6 @@ import { BookingModel } from '../bookings/booking.model.js';
 import { getOrCreateEventConfig } from '../event/event.service.js';
 import { finalizeReservationToSold, transitionBookingStatus } from '../bookings/booking.service.js';
 import { issueTicketsForPaidBooking } from '../tickets/ticket.service.js';
-import { dispatchBookingTicketsNotifications } from '../notifications/notification.service.js';
 import { getPaymentGatewayAdapter } from './phonepe.adapter.js';
 import { BadRequestError, ConflictError, NotFoundError, UnauthorizedError } from '../../utils/errors.js';
 import { randomCode } from '../../utils/crypto.js';
@@ -171,11 +170,6 @@ export async function settleVerifiedPayment(params: {
     if (booking.ticketGenerationStatus !== 'COMPLETED') {
       try {
         await issueTicketsForPaidBooking(String(booking._id));
-        try {
-          await dispatchBookingTicketsNotifications(String(booking._id));
-        } catch (notifErr) {
-          logger.error({ err: notifErr, bookingId: booking._id }, 'Ticket notification failed (booking remains PAID)');
-        }
       } catch (ticketErr) {
         logger.error({ err: ticketErr, bookingId: booking._id }, 'Ticket generation failed (marked for recovery)');
       }

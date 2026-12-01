@@ -29,15 +29,28 @@ router.get('/', authenticate, requireRole('admin'), async (req, res, next) => {
             AttendeeModel.countDocuments(filter),
         ]);
         const attIds = attendees.map((a) => a._id);
-        const tickets = await TicketModel.find({
-            attendeeId: { $in: attIds },
-            status: { $ne: 'REISSUED' },
-        }).lean();
+        const bookingIds = [...new Set(attendees.map((a) => a.bookingId))];
+        const [tickets, bookings] = await Promise.all([
+            TicketModel.find({
+                attendeeId: { $in: attIds },
+                status: { $ne: 'REISSUED' },
+            }).lean(),
+            BookingModel.find({ _id: { $in: bookingIds } })
+                .select('status whatsappShareStatus whatsappSharedAt primaryContact')
+                .lean(),
+        ]);
         const ticketByAtt = new Map(tickets.map((t) => [String(t.attendeeId), t]));
-        const enriched = attendees.map((a) => ({
-            ...a,
-            ticket: ticketByAtt.get(String(a._id)) ?? null,
-        }));
+        const bookingById = new Map(bookings.map((b) => [String(b._id), b]));
+        const enriched = attendees.map((a) => {
+            const booking = bookingById.get(String(a.bookingId));
+            return {
+                ...a,
+                ticket: ticketByAtt.get(String(a._id)) ?? null,
+                bookingStatus: booking?.status ?? null,
+                whatsappShareStatus: booking?.whatsappShareStatus ?? 'NOT_SENT',
+                whatsappSharedAt: booking?.whatsappSharedAt ?? null,
+            };
+        });
         sendSuccess(res, enriched, {
             meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
         });

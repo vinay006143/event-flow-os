@@ -407,7 +407,7 @@ export function PaymentStatusResultPage({ mode }: { mode: 'callback' | 'success'
                     : '8:14 Sacred QR Pass Issued'}
                 </p>
                 <p className="mt-1 text-xs font-medium text-emerald-800">
-                  Thank-You greetings &amp; your 8:14 PNG ticket image have been dispatched to WhatsApp ({primaryContact.mobile || 'registered mobile'}).
+                  Your 8:14 QR Ticket Pass (PDF &amp; PNG) is generated and ready for download or sharing ({primaryContact.mobile || 'registered mobile'}).
                 </p>
               </div>
             </div>

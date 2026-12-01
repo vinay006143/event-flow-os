@@ -140,7 +140,7 @@ export function CongratulationsPopup({
 
             <p className="mt-1.5 text-xs leading-relaxed text-slate-300">
               Thank you for registering! Your {ticketCount > 1 ? 'Group' : 'sacred'} pass for{' '}
-              <strong className="text-amber-200">{eventName}</strong> is ready and queued with the ticket image for WhatsApp delivery.
+              <strong className="text-amber-200">{eventName}</strong> is ready to view and download in PDF &amp; PNG formats.
             </p>
 
             <div className="mt-3 inline-block rounded-xl border border-amber-400/30 bg-white/5 px-3.5 py-1.5 font-mono text-xs font-bold tracking-wider text-amber-200">

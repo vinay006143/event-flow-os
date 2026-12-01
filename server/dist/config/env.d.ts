@@ -6,7 +6,6 @@ export declare const env: {
     LOG_LEVEL: "fatal" | "error" | "warn" | "info" | "debug" | "trace" | "silent";
     TIMEZONE: string;
     FRONTEND_URL: string;
-    BACKEND_PUBLIC_URL: string;
     CORS_ORIGINS: string;
     MONGODB_URI: string;
     MONGODB_DB_NAME: string;
@@ -36,12 +35,6 @@ export declare const env: {
     PHONEPE_WEBHOOK_PASSWORD: string;
     PHONEPE_CALLBACK_URL: string;
     PHONEPE_REDIRECT_URL: string;
-    WHATSAPP_PROVIDER_MODE: "development" | "twilio";
-    TWILIO_API_URL: string;
-    TWILIO_ACCOUNT_SID: string;
-    TWILIO_AUTH_TOKEN: string;
-    TWILIO_WHATSAPP_FROM: string;
-    TWILIO_WHATSAPP_CONTENT_SID: string;
     EMAIL_PROVIDER_MODE: "development" | "smtp";
     SMTP_HOST: string;
     SMTP_PORT: number;

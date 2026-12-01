@@ -12,7 +12,6 @@ import {
 import { BadRequestError, ConflictError, NotFoundError } from '../../utils/errors.js';
 import { generateBookingReference, randomToken, sha256 } from '../../utils/crypto.js';
 import { recordAudit } from '../audit/audit.service.js';
-import { dispatchRegistrationGreetingNotification } from '../notifications/notification.service.js';
 import { logger } from '../../config/logger.js';
 
 export async function transitionBookingStatus(
@@ -272,13 +271,6 @@ export async function createBookingFromReservation(
     req,
     metadata: { totalTickets: booking.totalTickets, finalAmount: booking.finalAmount },
   });
-
-  // Automatically dispatch WhatsApp Thank-You greeting with event welcome poster attachment
-  try {
-    await dispatchRegistrationGreetingNotification(String(booking._id));
-  } catch (notifErr) {
-    logger.warn({ err: notifErr, bookingId: booking._id }, 'Registration greeting notification failed');
-  }
 
   return { booking, attendees, retrievalToken };
 }

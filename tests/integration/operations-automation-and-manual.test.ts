@@ -7,7 +7,6 @@ import type { Express } from 'express';
 process.env.NODE_ENV = 'test';
 process.env.USE_IN_MEMORY_MONGO = 'true';
 process.env.PAYMENT_PROVIDER_MODE = 'development';
-process.env.WHATSAPP_PROVIDER_MODE = 'development';
 process.env.EMAIL_PROVIDER_MODE = 'development';
 process.env.STORAGE_PROVIDER_MODE = 'local';
 process.env.LOCAL_STORAGE_PATH = './tmp-test-storage-ops';
@@ -269,57 +268,25 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
       .set('Authorization', `Bearer ${adminToken}`)
       .send({ reason: 'Restore before refund' });
 
-    // Admin manual booking notification resend (with rendered ticket pass PNG attachment) + log retry
-    const resendRes = await request(app)
-      .post(`/api/v1/notifications/resend-booking/${booking._id}`)
+    // Admin manual WhatsApp share tracker on confirmed booking (before refund)
+    const manualQueueBefore = await request(app)
+      .get('/api/v1/notifications/manual-shares')
       .set('Authorization', `Bearer ${adminToken}`);
-    expect(resendRes.status).toBe(200);
-    expect(resendRes.body.data.length).toBeGreaterThanOrEqual(1);
-    expect(resendRes.body.data[0].hasAttachment).toBe(true);
-    expect(resendRes.body.data[0].attachmentName).toContain('-pass.png');
+    expect(manualQueueBefore.status).toBe(200);
+    expect(manualQueueBefore.body.data.items.length).toBeGreaterThanOrEqual(1);
 
-    const notifLog = await NotificationLogModel.findOne({ bookingId: booking._id });
-    expect(notifLog).toBeTruthy();
-    const retryRes = await request(app)
-      .post(`/api/v1/notifications/${notifLog!._id}/retry`)
-      .set('Authorization', `Bearer ${adminToken}`);
-    expect(retryRes.status).toBe(200);
-
-    // Admin Broadcast Message (WhatsApp only) with image attachment to confirmed attendees
-    const previewRes = await request(app)
-      .get('/api/v1/notifications/recipients-preview?audience=ALL_ACTIVE')
-      .set('Authorization', `Bearer ${adminToken}`);
-    expect(previewRes.status).toBe(200);
-    expect(previewRes.body.data.attendeeCount).toBeGreaterThanOrEqual(1);
-
-    const tinyPngDataUrl =
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+8X8AAAAASUVORK5CYII=';
-    const broadcastRes = await request(app)
-      .post('/api/v1/notifications/broadcast')
+    const markSentRes = await request(app)
+      .patch(`/api/v1/bookings/${booking._id}/whatsapp-status`)
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({
-        channels: ['WHATSAPP'],
-        audience: 'ALL_ACTIVE',
-        subject: 'Gates Open Update',
-        message: 'Namaste {{name}}, gates open at 4:30 PM. Keep pass {{ticketId}} ready.',
-        attachment: {
-          filename: 'gates-poster.png',
-          mimeType: 'image/png',
-          dataUrl: tinyPngDataUrl,
-        },
-      });
-    expect(broadcastRes.status).toBe(200);
-    expect(broadcastRes.body.data.whatsapp.sent).toBeGreaterThanOrEqual(1);
-    expect(broadcastRes.body.data.email).toBeUndefined();
-    expect(broadcastRes.body.data.attachment?.filename).toBe('gates-poster.png');
+      .send({ sent: true });
+    expect(markSentRes.status).toBe(200);
+    expect(markSentRes.body.data.whatsappShareStatus).toBe('SENT');
 
-    const attachedBroadcastLogs = await NotificationLogModel.find({
-      templateType: 'ANNOUNCEMENT',
-      channel: 'WHATSAPP',
-      hasAttachment: true,
-      attachmentName: 'gates-poster.png',
-    });
-    expect(attachedBroadcastLogs.length).toBeGreaterThanOrEqual(1);
+    const sentLogs = await NotificationLogModel.find({
+      bookingId: booking._id,
+      providerMode: 'manual_wa_me',
+    }).lean();
+    expect(sentLogs.length).toBeGreaterThanOrEqual(1);
 
     // Admin manual refund using human-readable bookingReference instead of ObjectId
     const refundByRef = await request(app)
@@ -581,16 +548,13 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
     });
     expect(book.status).toBe(201);
 
-    // Registration automatically dispatches Thank You greeting via WhatsApp with poster image attachment
-    const regGreetingLog = await NotificationLogModel.findOne({
-      bookingId: book.body.data.booking._id,
-      templateType: 'BOOKING_CONFIRMATION',
-      channel: 'WHATSAPP',
-    });
-    expect(regGreetingLog).toBeTruthy();
-    expect(regGreetingLog?.status).toBe('SENT');
-    expect(regGreetingLog?.messagePreview).toContain('Thank you for registering');
-    expect(regGreetingLog?.hasAttachment).toBe(true);
+    // Zero automatic WhatsApp greeting sent on registration
+    expect(
+      await NotificationLogModel.countDocuments({
+        bookingId: book.body.data.booking._id,
+        channel: 'WHATSAPP',
+      }),
+    ).toBe(0);
 
     const payInit = await request(app).post('/api/v1/payments/initiate').send({
       bookingId: book.body.data.booking._id,
@@ -599,17 +563,13 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
       .post(`/api/v1/payments/dev-simulate/${payInit.body.data.merchantTransactionId}`)
       .send({ outcome: 'COMPLETED' });
 
-    // Ticket issuance automatically sends Thank You greeting + attached 8:14 PNG ticket image on WhatsApp
-    const ticketNotifLog = await NotificationLogModel.findOne({
-      bookingId: book.body.data.booking._id,
-      templateType: 'TICKET_DELIVERY',
-      channel: 'WHATSAPP',
-    });
-    expect(ticketNotifLog).toBeTruthy();
-    expect(ticketNotifLog?.status).toBe('SENT');
-    expect(ticketNotifLog?.messagePreview).toContain('Thank you for registering');
-    expect(ticketNotifLog?.hasAttachment).toBe(true);
-    expect(ticketNotifLog?.attachmentName).toContain('-pass.png');
+    // Zero automatic WhatsApp send after payment; status starts as NOT_SENT for manual sharing
+    expect(
+      await NotificationLogModel.countDocuments({
+        bookingId: book.body.data.booking._id,
+        channel: 'WHATSAPP',
+      }),
+    ).toBe(0);
 
     const statusRes = await request(app).get(
       `/api/v1/payments/status/${payInit.body.data.merchantTransactionId}`,
@@ -689,137 +649,89 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
     expect(partialOut.body.data.ticket.checkedOutCount).toBe(2);
   });
 
-  it('Twilio WhatsApp Provider: dispatches Thank-You greeting with public MediaUrl pass image and exposes welcome poster media route', async () => {
-    const posterRes = await request(app).get('/api/v1/notifications/media/welcome-poster.jpg');
-    expect(posterRes.status).toBe(200);
-    expect(posterRes.headers['content-type']).toContain('image/jpeg');
+  it('Manual WhatsApp Sharing Workflow: no auto WhatsApp send, auto-generates PDF & PNG tickets, provides wa.me links, and tracks Mark Sent status', async () => {
+    const resv = await request(app).post('/api/v1/reservations').send({
+      items: [{ ticketTypeId: regularTypeId, quantity: 1 }],
+    });
+    expect(resv.status).toBe(201);
 
-    const booking = await BookingModel.findOne({ status: 'PAID' }).sort({ createdAt: -1 });
-    expect(booking).toBeTruthy();
+    const bookRes = await request(app).post('/api/v1/bookings').send({
+      reservationId: resv.body.data._id,
+      primaryContact: { fullName: 'Manual Share Devotee', mobile: '9876500001' },
+      attendees: [{ ticketTypeId: regularTypeId, fullName: 'Manual Share Devotee', mobile: '9876500001' }],
+      acceptedTerms: true,
+    });
+    expect(bookRes.status).toBe(201);
+    const bookingId = String(bookRes.body.data.booking._id);
+    const bookingRef = String(bookRes.body.data.booking.bookingReference);
 
-    const { env } = await import('../../server/src/config/env.js');
-    const { dispatchBookingTicketsNotifications, dispatchRegistrationGreetingNotification } = await import(
-      '../../server/src/modules/notifications/notification.service.js'
-    );
+    // Zero automatic WhatsApp greeting sent on registration
+    expect(await NotificationLogModel.countDocuments({ bookingId })).toBe(0);
 
-    const prevMode = env.WHATSAPP_PROVIDER_MODE;
-    const prevSid = env.TWILIO_ACCOUNT_SID;
-    const prevToken = env.TWILIO_AUTH_TOKEN;
-    const prevFrom = env.TWILIO_WHATSAPP_FROM;
-    const prevPublic = env.BACKEND_PUBLIC_URL;
-    const origFetch = globalThis.fetch;
+    const payInit = await request(app).post('/api/v1/payments/initiate').send({ bookingId });
+    expect(payInit.status).toBe(201);
+    await request(app).post(`/api/v1/payments/dev-simulate/${payInit.body.data.merchantTransactionId}`).send({
+      outcome: 'COMPLETED',
+    });
 
-    const captured: Array<{ url: string; init?: RequestInit }> = [];
-    try {
-      env.WHATSAPP_PROVIDER_MODE = 'twilio';
-      env.TWILIO_ACCOUNT_SID = 'ACtest1234567890';
-      env.TWILIO_AUTH_TOKEN = 'twilio-test-auth-token';
-      env.TWILIO_WHATSAPP_FROM = 'whatsapp:+14155238886';
-      env.BACKEND_PUBLIC_URL = 'https://event-flow-os.onrender.com';
+    // Zero automatic WhatsApp ticket send on payment confirmation
+    expect(await NotificationLogModel.countDocuments({ bookingId })).toBe(0);
 
-      globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
-        captured.push({ url: String(url), init });
-        return new Response(JSON.stringify({ sid: 'SMtwilio987654', status: 'queued' }), {
-          status: 201,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }) as typeof fetch;
+    // Health & system status confirm manual WhatsApp mode & disabled queue
+    const healthRes = await request(app).get('/api/v1/system/health');
+    expect(healthRes.status).toBe(200);
+    expect(healthRes.body.whatsappProviderMode).toBe('manual');
 
-      const greetingLog = await dispatchRegistrationGreetingNotification(String(booking!._id));
-      expect(greetingLog?.status).toBe('SENT');
-      expect(greetingLog?.providerMode).toBe('twilio');
+    // Tickets were automatically generated in both PDF & PNG formats
+    const ticket = await TicketModel.findOne({ bookingId }).lean();
+    expect(ticket).toBeTruthy();
 
-      const logs = await dispatchBookingTicketsNotifications(String(booking!._id));
-      expect(logs.length).toBe(1);
-      expect(logs[0].status).toBe('SENT');
-      expect(logs[0].providerMode).toBe('twilio');
-      expect(logs[0].providerMessageId).toBe('SMtwilio987654');
+    const pdfRes = await request(app).get(`/api/v1/tickets/pass/${ticket!.secureReference}/download?format=pdf`);
+    expect(pdfRes.status).toBe(200);
+    expect(pdfRes.headers['content-type']).toContain('application/pdf');
+    expect(Buffer.from(pdfRes.body).toString('utf8', 0, 4)).toBe('%PDF');
 
-      expect(captured.length).toBe(2);
-      expect(captured[0].url).toBe('https://api.twilio.com/2010-04-01/Accounts/ACtest1234567890/Messages.json');
-      const headers = captured[0].init?.headers as Record<string, string>;
-      expect(headers.Authorization).toBe(
-        `Basic ${Buffer.from('ACtest1234567890:twilio-test-auth-token').toString('base64')}`,
-      );
+    const pngRes = await request(app).get(`/api/v1/tickets/pass/${ticket!.secureReference}/download?format=png`);
+    expect(pngRes.status).toBe(200);
+    expect(pngRes.headers['content-type']).toContain('image/png');
+    expect(Buffer.from(pngRes.body).length).toBeGreaterThan(1000);
 
-      const greetingParams = new URLSearchParams(String(captured[0].init?.body ?? ''));
-      expect(greetingParams.get('Body')).toContain('Thank you for registering');
-      expect(greetingParams.get('MediaUrl')).toBe(
-        'https://event-flow-os.onrender.com/api/v1/notifications/media/welcome-poster.jpg',
-      );
+    // Admin bookings / attendees / tickets / manual-shares show NOT_SENT + wa.me payload
+    const manualRes = await request(app)
+      .get(`/api/v1/notifications/manual-shares?search=${encodeURIComponent(bookingRef)}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(manualRes.status).toBe(200);
+    const shareItem = manualRes.body.data.items.find((x: { bookingReference: string }) => x.bookingReference === bookingRef);
+    expect(shareItem).toBeTruthy();
+    expect(shareItem.whatsappShareStatus).toBe('NOT_SENT');
+    expect(shareItem.waMeUrl).toMatch(/^https:\/\/wa\.me\/919876500001\?text=/);
+    expect(decodeURIComponent(shareItem.waMeUrl)).toContain(ticket!.ticketId);
+    expect(decodeURIComponent(shareItem.waMeUrl)).toContain(bookingRef);
 
-      const ticketParams = new URLSearchParams(String(captured[1].init?.body ?? ''));
-      expect(ticketParams.get('From')).toBe('whatsapp:+14155238886');
-      expect(ticketParams.get('To')).toMatch(/^whatsapp:\+91\d{10}$/);
-      expect(ticketParams.get('Body')).toContain('Thank you for registering');
-      expect(ticketParams.get('MediaUrl')).toMatch(
-        /^https:\/\/event-flow-os\.onrender\.com\/api\/v1\/tickets\/pass\/.+\/download\?format=png$/,
-      );
+    // Admin marks booking as SENT via WhatsApp
+    const markSent = await request(app)
+      .patch(`/api/v1/bookings/${bookingId}/whatsapp-status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sent: true });
+    expect(markSent.status).toBe(200);
+    expect(markSent.body.data.whatsappShareStatus).toBe('SENT');
+    expect(markSent.body.data.whatsappSharedAt).toBeTruthy();
 
-      // Verify Twilio Trial fallback when MediaUrl is rejected by trial account restrictions
-      captured.length = 0;
-      let attempt = 0;
-      globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
-        captured.push({ url: String(url), init });
-        attempt += 1;
-        if (attempt === 1) {
-          return new Response(
-            JSON.stringify({
-              code: 0,
-              message:
-                'Invalid or disallowed parameters provided - trial accounts have limited parameter access, upgrade your account to unlock full functionality',
-            }),
-            { status: 400, headers: { 'Content-Type': 'application/json' } },
-          );
-        }
-        return new Response(JSON.stringify({ sid: 'SMtrialFallback123', status: 'queued' }), {
-          status: 201,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }) as typeof fetch;
+    // Filter SENT in admin bookings list
+    const filteredSent = await request(app)
+      .get(`/api/v1/bookings?whatsappShareStatus=SENT&search=${encodeURIComponent(bookingRef)}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(filteredSent.status).toBe(200);
+    expect(filteredSent.body.data).toHaveLength(1);
+    expect(filteredSent.body.data[0].whatsappShareStatus).toBe('SENT');
+    expect(filteredSent.body.data[0].ticket.ticketId).toBe(ticket!.ticketId);
 
-      const trialFallbackLogs = await dispatchBookingTicketsNotifications(String(booking!._id));
-      expect(trialFallbackLogs[0].status).toBe('SENT');
-      expect(trialFallbackLogs[0].providerMessageId).toBe('SMtrialFallback123');
-      expect(captured.length).toBe(2);
-      const retryParams = new URLSearchParams(String(captured[1].init?.body ?? ''));
-      expect(retryParams.get('MediaUrl')).toBeNull();
-      expect(retryParams.get('Body')).toContain('Pass/Poster Image:');
-
-      // Verify ContentSid Required fallback when TWILIO_WHATSAPP_CONTENT_SID is configured
-      env.TWILIO_WHATSAPP_CONTENT_SID = 'HXb5b62575e6e4ff6129ad7c8efe1f983e';
-      captured.length = 0;
-      let contentAttempt = 0;
-      globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
-        captured.push({ url: String(url), init });
-        contentAttempt += 1;
-        if (contentAttempt === 1) {
-          return new Response(JSON.stringify({ code: 63016, message: 'ContentSid Required' }), {
-            status: 400,
-            headers: { 'Content-Type': 'application/json' },
-          });
-        }
-        return new Response(JSON.stringify({ sid: 'SMcontentTpl123', status: 'queued' }), {
-          status: 201,
-          headers: { 'Content-Type': 'application/json' },
-        });
-      }) as typeof fetch;
-
-      const contentLogs = await dispatchBookingTicketsNotifications(String(booking!._id));
-      expect(contentLogs[0].status).toBe('SENT');
-      expect(contentLogs[0].providerMessageId).toBe('SMcontentTpl123');
-      const contentParams = new URLSearchParams(String(captured[1].init?.body ?? ''));
-      expect(contentParams.get('ContentSid')).toBe('HXb5b62575e6e4ff6129ad7c8efe1f983e');
-      expect(contentParams.get('Body')).toBeNull();
-      expect(JSON.parse(contentParams.get('ContentVariables') ?? '{}')['1']).toContain('Namaste');
-      env.TWILIO_WHATSAPP_CONTENT_SID = '';
-    } finally {
-      globalThis.fetch = origFetch;
-      env.WHATSAPP_PROVIDER_MODE = prevMode;
-      env.TWILIO_ACCOUNT_SID = prevSid;
-      env.TWILIO_AUTH_TOKEN = prevToken;
-      env.TWILIO_WHATSAPP_FROM = prevFrom;
-      env.BACKEND_PUBLIC_URL = prevPublic;
-    }
+    // Admin can reset status back to NOT_SENT
+    const resetNotSent = await request(app)
+      .patch(`/api/v1/bookings/${bookingId}/whatsapp-status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sent: false });
+    expect(resetNotSent.status).toBe(200);
+    expect(resetNotSent.body.data.whatsappShareStatus).toBe('NOT_SENT');
   });
 });

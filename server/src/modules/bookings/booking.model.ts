@@ -39,6 +39,9 @@ export interface IBooking extends Document {
   ticketGenerationStatus: 'NOT_STARTED' | 'PENDING' | 'COMPLETED' | 'FAILED';
   ticketGenerationError?: string;
   ticketsIssuedAt?: Date;
+  whatsappShareStatus: 'NOT_SENT' | 'SENT';
+  whatsappSharedAt?: Date;
+  whatsappSharedBy?: mongoose.Types.ObjectId;
   paidAt?: Date;
   cancelledAt?: Date;
   refundedAmount: number;
@@ -84,6 +87,14 @@ const bookingSchema = new Schema<IBooking>(
     },
     ticketGenerationError: { type: String },
     ticketsIssuedAt: { type: Date },
+    whatsappShareStatus: {
+      type: String,
+      enum: ['NOT_SENT', 'SENT'],
+      default: 'NOT_SENT',
+      index: true,
+    },
+    whatsappSharedAt: { type: Date },
+    whatsappSharedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     paidAt: { type: Date },
     cancelledAt: { type: Date },
     refundedAmount: { type: Number, default: 0, min: 0 },

@@ -26,10 +26,15 @@ export interface INotificationLog extends Document {
   providerMode: string;
   providerMessageId?: string;
   attempts: number;
+  maxAttempts: number;
+  nextRetryAt?: Date;
+  queuedAt?: Date;
+  dedupeKey?: string;
   lastError?: string;
   sentAt?: Date;
   hasAttachment?: boolean;
   attachmentName?: string;
+  attachmentNames?: string[];
   attachmentMimeType?: string;
   attachmentCount?: number;
   attachmentSizeBytes?: number;
@@ -64,10 +69,15 @@ const notificationLogSchema = new Schema<INotificationLog>(
     providerMode: { type: String, required: true },
     providerMessageId: { type: String },
     attempts: { type: Number, default: 0 },
+    maxAttempts: { type: Number, default: 3 },
+    nextRetryAt: { type: Date, index: true },
+    queuedAt: { type: Date },
+    dedupeKey: { type: String, unique: true, sparse: true },
     lastError: { type: String },
     sentAt: { type: Date },
     hasAttachment: { type: Boolean, default: false },
     attachmentName: { type: String },
+    attachmentNames: { type: [String], default: [] },
     attachmentMimeType: { type: String },
     attachmentCount: { type: Number, default: 0 },
     attachmentSizeBytes: { type: Number },

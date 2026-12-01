@@ -36,6 +36,9 @@ export interface IBooking extends Document {
     ticketGenerationStatus: 'NOT_STARTED' | 'PENDING' | 'COMPLETED' | 'FAILED';
     ticketGenerationError?: string;
     ticketsIssuedAt?: Date;
+    whatsappShareStatus: 'NOT_SENT' | 'SENT';
+    whatsappSharedAt?: Date;
+    whatsappSharedBy?: mongoose.Types.ObjectId;
     paidAt?: Date;
     cancelledAt?: Date;
     refundedAmount: number;

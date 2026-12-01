@@ -1,63 +1,45 @@
-import { type INotificationLog } from './notification.model.js';
-interface EphemeralMediaEntry {
-    buffer: Buffer;
-    mimeType: string;
-    filename: string;
-    expiresAt: number;
+import { type IBooking } from '../bookings/booking.model.js';
+/**
+ * Formats a participant mobile number into international digit format expected by https://wa.me/<digits>.
+ */
+export declare function formatWaMeNumber(raw: string): string;
+export declare function buildManualWhatsAppMessage(params: {
+    participantName: string;
+    bookingReference: string;
+    ticketId?: string | null;
+    groupSize?: number;
+    eventName: string;
+    eventSubtitle?: string;
+    venueName?: string;
+    venueCity?: string;
+    ticketLink?: string | null;
+}): string;
+export declare function buildWaMeUrl(mobile: string, message: string): string | null;
+export declare function updateManualWhatsAppShareStatus(params: {
+    bookingId: string;
+    sent: boolean;
+    adminUserId: string;
+    note?: string;
+}): Promise<{
+    booking: IBooking;
+}>;
+export interface ManualShareOverviewResult {
+    items: Array<Record<string, unknown>>;
+    total: number;
+    summary: {
+        totalPaid: number;
+        sentCount: number;
+        notSentCount: number;
+    };
 }
-export declare function getPublicBackendUrl(): string;
-export declare function getEphemeralMedia(mediaId: string): EphemeralMediaEntry | null;
-export declare function getWelcomePosterBuffer(): Promise<Buffer | null>;
-export interface NotificationAttachment {
-    filename: string;
-    mimeType: string;
-    buffer?: Buffer;
-    url?: string;
-    cid?: string;
-}
-export interface AdminAttachmentInput {
-    filename?: string;
-    mimeType?: string;
-    dataUrl?: string;
-    url?: string;
-}
-export declare function formatTwilioWhatsAppAddress(raw: string): string;
-export declare function dispatchRegistrationGreetingNotification(bookingId: string): Promise<INotificationLog | null>;
-export declare function dispatchBookingTicketsNotifications(bookingId: string): Promise<INotificationLog[]>;
+export declare function getManualShareQueueOverview(params: {
+    status?: 'NOT_SENT' | 'SENT';
+    search?: string;
+    skip: number;
+    limit: number;
+}): Promise<ManualShareOverviewResult>;
 export declare function sendOtpNotification(params: {
     mobile: string;
     otp: string;
 }): Promise<void>;
-export declare function retryNotificationById(logId: string): Promise<INotificationLog>;
-export type BroadcastAudience = 'ALL_ACTIVE' | 'CHECKED_IN' | 'NOT_CHECKED_IN' | 'TICKET_TYPE';
-export declare function previewBroadcastRecipients(params: {
-    audience: BroadcastAudience;
-    ticketTypeId?: string;
-}): Promise<{
-    attendeeCount: number;
-    uniqueWhatsAppCount: number;
-    whatsappMode: "development" | "twilio";
-}>;
-export declare function broadcastAdminAnnouncement(params: {
-    channels?: Array<'WHATSAPP'>;
-    audience: BroadcastAudience;
-    ticketTypeId?: string;
-    subject: string;
-    message: string;
-    attachment?: AdminAttachmentInput;
-}): Promise<{
-    recipientCount: number;
-    whatsapp: {
-        attempted: number;
-        sent: number;
-        failed: number;
-    };
-    attachment: {
-        filename: string;
-        mimeType: string;
-        sizeBytes: number | undefined;
-        url: string | undefined;
-    } | null;
-}>;
-export {};
 //# sourceMappingURL=notification.service.d.ts.map

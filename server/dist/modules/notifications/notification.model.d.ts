@@ -13,10 +13,15 @@ export interface INotificationLog extends Document {
     providerMode: string;
     providerMessageId?: string;
     attempts: number;
+    maxAttempts: number;
+    nextRetryAt?: Date;
+    queuedAt?: Date;
+    dedupeKey?: string;
     lastError?: string;
     sentAt?: Date;
     hasAttachment?: boolean;
     attachmentName?: string;
+    attachmentNames?: string[];
     attachmentMimeType?: string;
     attachmentCount?: number;
     attachmentSizeBytes?: number;

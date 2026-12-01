@@ -39,7 +39,7 @@ Using `vercel.json`'s `/api/:path*` rewrite keeps browser API requests on the sa
    - `ADMIN_PASSWORD=<strong admin password>`
    - `STAFF_EMAIL=staff@eventflowos.in`
    - `STAFF_PASSWORD=<strong staff password>`
-   - *(Optional live payments/messaging)*: `PAYMENT_PROVIDER_MODE`, `PHONEPE_*`, `WHATSAPP_PROVIDER_MODE=meta_cloud`, `WHATSAPP_*`, `EMAIL_PROVIDER_MODE=smtp`, `SMTP_*`, `EMAIL_FROM`
+   - *(Optional live payments/email)*: `PAYMENT_PROVIDER_MODE`, `PHONEPE_*`, `EMAIL_PROVIDER_MODE=smtp`, `SMTP_*`, `EMAIL_FROM` (WhatsApp ticket sharing works manually from the Admin Dashboard via `wa.me` links with zero external API keys)
 5. Deploy and verify `https://<your-render-service>.onrender.com/api/v1/system/health` returns `200 OK`.
 
 ---

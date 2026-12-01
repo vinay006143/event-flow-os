@@ -26,7 +26,7 @@ router.get('/health', (_req, res) => {
     service: 'eventflow-api',
     environment: env.NODE_ENV,
     paymentProviderMode: env.PAYMENT_PROVIDER_MODE,
-    whatsappProviderMode: env.WHATSAPP_PROVIDER_MODE,
+    whatsappProviderMode: 'manual',
     storageMode: env.STORAGE_PROVIDER_MODE,
     database: dbReady ? 'connected' : 'disconnected',
     timestamp: new Date().toISOString(),
@@ -45,10 +45,10 @@ router.get('/status', authenticate, requireRole('admin'), async (_req, res, next
       environment: env.NODE_ENV,
       modes: {
         payment: env.PAYMENT_PROVIDER_MODE,
-        whatsapp: env.WHATSAPP_PROVIDER_MODE,
+        whatsapp: 'manual',
         email: env.EMAIL_PROVIDER_MODE,
         storage: env.STORAGE_PROVIDER_MODE,
-        queue: 'in-process',
+        queue: 'disabled',
       },
       operations: config.operations,
       recovery: {

@@ -7,7 +7,6 @@ import type { Express } from 'express';
 process.env.NODE_ENV = 'test';
 process.env.USE_IN_MEMORY_MONGO = 'true';
 process.env.PAYMENT_PROVIDER_MODE = 'development';
-process.env.WHATSAPP_PROVIDER_MODE = 'development';
 process.env.EMAIL_PROVIDER_MODE = 'development';
 process.env.STORAGE_PROVIDER_MODE = 'local';
 process.env.LOCAL_STORAGE_PATH = './tmp-test-storage';

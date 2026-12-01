@@ -149,17 +149,18 @@ export function Badge({
 
 export function StatusBadge({ status }: { status: string }) {
   const s = status.toUpperCase();
+  const label = s === 'SENT' ? 'Sent' : s === 'NOT_SENT' ? 'Not Sent' : status;
   const tone =
     ['PAID', 'ISSUED', 'VALID', 'COMPLETED', 'ACTIVE', 'SENT', 'DELIVERED', 'RESOLVED'].includes(s)
       ? 'success'
       : ['CHECKED_IN', 'PARTIALLY_REFUNDED'].includes(s)
         ? 'info'
-        : ['PENDING', 'PENDING_PAYMENT', 'RESERVED', 'INITIATED', 'IN_PROGRESS', 'QUEUED', 'OPEN', 'CHECKED_OUT'].includes(s)
+        : ['PENDING', 'PENDING_PAYMENT', 'RESERVED', 'INITIATED', 'IN_PROGRESS', 'QUEUED', 'OPEN', 'CHECKED_OUT', 'NOT_SENT'].includes(s)
           ? 'warning'
           : ['FAILED', 'CANCELLED', 'REFUNDED', 'REVOKED', 'EXPIRED', 'SUSPENDED', 'ALREADY_CHECKED_IN', 'INVALID', 'NOT_CHECKED_IN'].includes(s)
             ? 'danger'
             : 'neutral';
-  return <Badge tone={tone}>{status}</Badge>;
+  return <Badge tone={tone}>{label}</Badge>;
 }
 
 export function EmptyState({

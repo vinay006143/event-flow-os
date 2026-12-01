@@ -1,11 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { AlertOctagon, Download, Image as ImageIcon, KeyRound, MessageSquare, Paperclip, Pencil, Plus, RefreshCw, Send, ShieldAlert, Trash2, X } from 'lucide-react';
+import { AlertOctagon, Download, KeyRound, Pencil, Plus, RefreshCw, ShieldAlert, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../../../services/api';
 import { clearSavedCredentials } from '../../../lib/credentialVault';
 import { formatCurrency } from '../../../lib/utils';
 import { Button, Card, Input, Select, StatusBadge } from '../../../components/ui/primitives';
+import {
+  WhatsAppShareControls,
+  WhatsAppShareStatusBadge,
+} from '../../../components/admin/WhatsAppShareControls';
 
 export function AdminEventSettingsPage() {
   const { data, refetch } = useQuery({
@@ -1106,371 +1110,170 @@ export function AdminPromoCodesPage() {
 }
 
 export function AdminNotificationsPage() {
-  const [audience, setAudience] = useState<'ALL_ACTIVE' | 'CHECKED_IN' | 'NOT_CHECKED_IN' | 'TICKET_TYPE'>('ALL_ACTIVE');
-  const [ticketTypeId, setTicketTypeId] = useState('');
-  const [subject, setSubject] = useState('');
-  const [message, setMessage] = useState('');
-  const [attachmentFile, setAttachmentFile] = useState<{
-    filename: string;
-    mimeType: string;
-    dataUrl: string;
-    sizeBytes: number;
-  } | null>(null);
-  const [attachmentUrl, setAttachmentUrl] = useState('');
-  const [sending, setSending] = useState(false);
+  const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'' | 'SENT' | 'NOT_SENT'>('');
 
-  const { data, refetch } = useQuery({
-    queryKey: ['admin-notifications'],
-    queryFn: async () => (await api.get('/notifications')).data,
+  const { data: shareQueue, refetch } = useQuery({
+    queryKey: ['admin-manual-shares', search, statusFilter],
+    queryFn: async () =>
+      (
+        await api.get(
+          `/notifications/manual-shares?search=${encodeURIComponent(search)}&status=${encodeURIComponent(statusFilter)}`,
+        )
+      ).data,
   });
 
-  const { data: ticketTypes } = useQuery({
-    queryKey: ['admin-ticket-types'],
-    queryFn: async () => (await api.get('/ticket-types')).data.data,
-  });
+  const summary = shareQueue?.data?.summary ?? { totalPaid: 0, sentCount: 0, notSentCount: 0 };
+  const rows = (shareQueue?.data?.items || []) as Array<Record<string, unknown>>;
 
-  const { data: preview, refetch: refetchPreview } = useQuery({
-    queryKey: ['admin-notifications-preview', audience, ticketTypeId],
-    queryFn: async () => {
-      const params = new URLSearchParams({ audience });
-      if (audience === 'TICKET_TYPE' && ticketTypeId) params.set('ticketTypeId', ticketTypeId);
-      return (await api.get(`/notifications/recipients-preview?${params.toString()}`)).data.data;
-    },
-  });
-
-  const retry = async (id: string) => {
-    try {
-      await api.post(`/notifications/${id}/retry`);
-      toast.success('Notification retried');
-      refetch();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Retry failed');
-    }
-  };
-
-  const applyQuickTemplate = (preset: 'gates' | 'reminder' | 'parking') => {
-    if (preset === 'gates') {
-      setSubject('Gates Open at 4:30 PM — Night of Devotion');
-      setMessage('Namaste {{name}},\nGates for Night of Devotion open at 4:30 PM today at Exhibition Grounds, Rajahmundry. Please keep your QR pass ({{ticketId}}) ready at the gate.');
-    } else if (preset === 'reminder') {
-      setSubject('Sacred Evening Reminder — Nirantaram Sanatanam');
-      setMessage('Namaste {{name}},\nWe warmly await your presence for Night of Devotion (Booking {{bookingRef}}). Reach 30 minutes early for smooth darshan & seating.');
-    } else {
-      setSubject('Parking & VIP Gate Entry Advisory');
-      setMessage('Namaste {{name}},\nDedicated parking and separate Regular/VIP QR entry lanes are active beside GAIL Office, A.V. Apparao Road.');
-    }
-  };
-
-  const handleImagePick = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
-      toast.error('Please upload a PNG, JPG, WEBP, or GIF image');
-      return;
-    }
-    if (file.size > 4 * 1024 * 1024) {
-      toast.error('Image must be 4 MB or smaller');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : '';
-      if (!dataUrl) {
-        toast.error('Could not read selected image');
-        return;
-      }
-      setAttachmentFile({
-        filename: file.name,
-        mimeType: file.type,
-        dataUrl,
-        sizeBytes: file.size,
-      });
-      setAttachmentUrl('');
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
-  };
-
-  const sendBroadcast = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (audience === 'TICKET_TYPE' && !ticketTypeId) {
-      toast.error('Select a ticket category for this audience');
-      return;
-    }
-
-    const attachmentPayload = attachmentFile
-      ? {
-          filename: attachmentFile.filename,
-          mimeType: attachmentFile.mimeType,
-          dataUrl: attachmentFile.dataUrl,
-        }
-      : attachmentUrl.trim()
-        ? {
-            filename: attachmentUrl.trim().split('/').pop()?.split('?')[0] || 'flyer.png',
-            url: attachmentUrl.trim(),
-          }
-        : undefined;
-
-    if (
-      !window.confirm(
-        `Send this WhatsApp broadcast${attachmentPayload ? ' with image attachment' : ''} to ${preview?.uniqueWhatsAppCount ?? preview?.attendeeCount ?? 0} confirmed attendee(s)?`,
-      )
-    ) {
-      return;
-    }
-
-    setSending(true);
-    try {
-      const res = await api.post('/notifications/broadcast', {
-        channels: ['WHATSAPP'],
-        audience,
-        ticketTypeId: audience === 'TICKET_TYPE' ? ticketTypeId : undefined,
-        subject,
-        message,
-        ...(attachmentPayload ? { attachment: attachmentPayload } : {}),
-      });
-      const stats = res.data.data;
-      toast.success(
-        `Dispatched${stats.attachment ? ` (${stats.attachment.filename})` : ''}! WhatsApp sent: ${stats.whatsapp.sent}/${stats.whatsapp.attempted}`,
-      );
-      setSubject('');
-      setMessage('');
-      setAttachmentFile(null);
-      setAttachmentUrl('');
-      refetch();
-      refetchPreview();
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Broadcast send failed');
-    } finally {
-      setSending(false);
-    }
-  };
+  const filters: Array<{ label: string; value: '' | 'SENT' | 'NOT_SENT'; count: number }> = [
+    { label: 'All', value: '', count: Number(summary.totalPaid || 0) },
+    { label: 'Sent', value: 'SENT', count: Number(summary.sentCount || 0) },
+    { label: 'Not Sent', value: 'NOT_SENT', count: Number(summary.notSentCount || 0) },
+  ];
 
   return (
-    <div className="space-y-6">
-      {/* 1. Compose & Broadcast Card */}
-      <Card className="p-5 sm:p-6 space-y-5">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <h2 className="text-lg font-bold text-stone-900">Send WhatsApp Broadcast to Attendees</h2>
-            <p className="text-xs text-stone-500">
-              Compose a WhatsApp announcement (with optional image flyer) and deliver directly to confirmed attendees. Supports{' '}
-              <code className="rounded bg-stone-100 px-1 py-0.5 text-[11px]">{'{{name}}'}</code>,{' '}
-              <code className="rounded bg-stone-100 px-1 py-0.5 text-[11px]">{'{{ticketId}}'}</code>,{' '}
-              <code className="rounded bg-stone-100 px-1 py-0.5 text-[11px]">{'{{bookingRef}}'}</code>.
-            </p>
-          </div>
-          {preview && (
-            <div className="flex flex-wrap gap-2 text-[11px] font-semibold">
-              <span className="rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-emerald-800">
-                WhatsApp Mode: {String(preview.whatsappMode)}
-              </span>
+    <div className="space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {filters.map((f) => {
+            const active = statusFilter === f.value;
+            return (
+              <button
+                key={f.label}
+                type="button"
+                onClick={() => setStatusFilter(f.value)}
+                className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                  active
+                    ? 'bg-stone-900 text-white'
+                    : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-50'
+                }`}
+              >
+                {f.label} ({f.count})
+              </button>
+            );
+          })}
+        </div>
+
+        <Input
+          placeholder="Search name, mobile, registration ID..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="sm:max-w-xs"
+        />
+      </div>
+
+      <Card className="overflow-hidden">
+        {/* Desktop table */}
+        <div className="hidden md:block overflow-x-auto">
+          <table className="w-full text-left text-sm">
+            <thead className="border-b border-stone-200 bg-stone-50 text-xs uppercase text-stone-500">
+              <tr>
+                <th className="px-4 py-3">Participant</th>
+                <th className="px-4 py-3">Registration ID</th>
+                <th className="px-4 py-3">Mobile Number</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="px-4 py-3">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-stone-100">
+              {rows.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-8 text-center text-xs text-stone-500">
+                    No participant registrations found.
+                  </td>
+                </tr>
+              ) : (
+                rows.map((item) => {
+                  const primaryContact = (item.primaryContact as Record<string, unknown>) || {};
+                  const ticket = item.ticket as Record<string, unknown> | null;
+                  const registrationId = ticket ? String(ticket.ticketId) : String(item.bookingReference);
+
+                  return (
+                    <tr key={String(item._id)} className="hover:bg-stone-50/70">
+                      <td className="px-4 py-3 font-medium text-stone-900">
+                        {String(primaryContact.fullName || '')}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-xs font-semibold text-stone-800">
+                        {registrationId}
+                      </td>
+                      <td className="px-4 py-3 text-xs text-stone-700">
+                        {String(primaryContact.mobile || '—')}
+                      </td>
+                      <td className="px-4 py-3">
+                        <WhatsAppShareStatusBadge
+                          status={String(item.whatsappShareStatus || 'NOT_SENT')}
+                          sharedAt={item.whatsappSharedAt ? String(item.whatsappSharedAt) : null}
+                        />
+                      </td>
+                      <td className="px-4 py-3">
+                        <WhatsAppShareControls
+                          bookingId={String(item._id)}
+                          participantName={String(primaryContact.fullName || '')}
+                          mobile={String(primaryContact.mobile || '')}
+                          bookingReference={String(item.bookingReference)}
+                          ticketId={ticket ? String(ticket.ticketId) : null}
+                          secureReference={ticket ? String(ticket.secureReference) : null}
+                          groupSize={Number(item.totalTickets || 1)}
+                          whatsappShareStatus={String(item.whatsappShareStatus || 'NOT_SENT')}
+                          customMessage={item.shareMessage ? String(item.shareMessage) : null}
+                          onStatusUpdated={() => refetch()}
+                        />
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Mobile responsive list */}
+        <div className="divide-y divide-stone-100 md:hidden">
+          {rows.length === 0 ? (
+            <div className="px-4 py-8 text-center text-xs text-stone-500">
+              No participant registrations found.
             </div>
+          ) : (
+            rows.map((item) => {
+              const primaryContact = (item.primaryContact as Record<string, unknown>) || {};
+              const ticket = item.ticket as Record<string, unknown> | null;
+              const registrationId = ticket ? String(ticket.ticketId) : String(item.bookingReference);
+
+              return (
+                <div key={String(item._id)} className="p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-semibold text-stone-900 truncate">
+                        {String(primaryContact.fullName || '')}
+                      </div>
+                      <div className="text-xs text-stone-600">{String(primaryContact.mobile || '—')}</div>
+                      <div className="mt-0.5 font-mono text-xs text-stone-500">{registrationId}</div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <WhatsAppShareStatusBadge
+                        status={String(item.whatsappShareStatus || 'NOT_SENT')}
+                        sharedAt={item.whatsappSharedAt ? String(item.whatsappSharedAt) : null}
+                      />
+                    </div>
+                  </div>
+                  <WhatsAppShareControls
+                    bookingId={String(item._id)}
+                    participantName={String(primaryContact.fullName || '')}
+                    mobile={String(primaryContact.mobile || '')}
+                    bookingReference={String(item.bookingReference)}
+                    ticketId={ticket ? String(ticket.ticketId) : null}
+                    secureReference={ticket ? String(ticket.secureReference) : null}
+                    groupSize={Number(item.totalTickets || 1)}
+                    whatsappShareStatus={String(item.whatsappShareStatus || 'NOT_SENT')}
+                    customMessage={item.shareMessage ? String(item.shareMessage) : null}
+                    onStatusUpdated={() => refetch()}
+                  />
+                </div>
+              );
+            })
           )}
         </div>
-
-        <form onSubmit={sendBroadcast} className="space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            <div>
-              <label className="mb-1 block text-xs font-medium text-stone-700">Target Audience</label>
-              <Select
-                value={audience}
-                onChange={(e) => setAudience(e.target.value as 'ALL_ACTIVE' | 'CHECKED_IN' | 'NOT_CHECKED_IN' | 'TICKET_TYPE')}
-              >
-                <option value="ALL_ACTIVE">All Confirmed Attendees</option>
-                <option value="NOT_CHECKED_IN">Not Yet Checked-In</option>
-                <option value="CHECKED_IN">Already Checked-In Guests</option>
-                <option value="TICKET_TYPE">By Ticket Category</option>
-              </Select>
-            </div>
-
-            {audience === 'TICKET_TYPE' && (
-              <div>
-                <label className="mb-1 block text-xs font-medium text-stone-700">Ticket Category</label>
-                <Select value={ticketTypeId} onChange={(e) => setTicketTypeId(e.target.value)}>
-                  <option value="">Select Category...</option>
-                  {(ticketTypes || []).map((tt: Record<string, unknown>) => (
-                    <option key={String(tt.id)} value={String(tt.id)}>{String(tt.name)}</option>
-                  ))}
-                </Select>
-              </div>
-            )}
-
-            <div className="flex items-end">
-              <div className="flex min-h-[42px] items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 text-xs font-semibold text-emerald-900">
-                <MessageSquare className="h-4 w-4 text-emerald-700" />
-                WhatsApp Recipients: {preview?.uniqueWhatsAppCount ?? 0}
-              </div>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="font-semibold text-stone-500">Quick Templates:</span>
-            <button type="button" onClick={() => applyQuickTemplate('gates')} className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 font-medium hover:bg-amber-50">
-              Gates Open Update
-            </button>
-            <button type="button" onClick={() => applyQuickTemplate('reminder')} className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 font-medium hover:bg-amber-50">
-              Event Reminder
-            </button>
-            <button type="button" onClick={() => applyQuickTemplate('parking')} className="rounded-lg border border-stone-200 bg-stone-50 px-2.5 py-1 font-medium hover:bg-amber-50">
-              Parking &amp; Entry Info
-            </button>
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-stone-700">Message Title</label>
-            <Input
-              required
-              minLength={2}
-              placeholder="e.g. Important Entry Update — Night of Devotion"
-              value={subject}
-              onChange={(e) => setSubject(e.target.value)}
-            />
-          </div>
-
-          <div>
-            <label className="mb-1 block text-xs font-medium text-stone-700">WhatsApp Message Body</label>
-            <textarea
-              required
-              minLength={5}
-              rows={4}
-              placeholder="Namaste {{name}}, write your WhatsApp message to all attendees..."
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm text-stone-900 placeholder:text-stone-400 focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-600/20"
-            />
-          </div>
-
-          <div className="rounded-xl border border-dashed border-stone-300 bg-stone-50/70 p-3.5 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ImageIcon className="h-4 w-4 text-amber-700" />
-                <span className="text-xs font-semibold text-stone-800">
-                  Image Attachment (Optional — sent on WhatsApp)
-                </span>
-              </div>
-              {(attachmentFile || attachmentUrl.trim()) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setAttachmentFile(null);
-                    setAttachmentUrl('');
-                  }}
-                  className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700 hover:bg-red-100"
-                >
-                  <X className="h-3 w-3" />
-                  Remove Image
-                </button>
-              )}
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-semibold text-stone-700 hover:border-amber-500 hover:bg-amber-50/40">
-                <Paperclip className="h-3.5 w-3.5 text-amber-700" />
-                <span>{attachmentFile ? `Selected: ${attachmentFile.filename}` : 'Upload Poster / Image (PNG, JPG, WEBP ≤ 4 MB)'}</span>
-                <input
-                  type="file"
-                  accept="image/png,image/jpeg,image/webp,image/gif"
-                  className="hidden"
-                  onChange={handleImagePick}
-                />
-              </label>
-
-              <Input
-                type="url"
-                placeholder="Or paste public image URL (https://...)"
-                value={attachmentUrl}
-                onChange={(e) => {
-                  setAttachmentUrl(e.target.value);
-                  if (e.target.value.trim()) setAttachmentFile(null);
-                }}
-              />
-            </div>
-
-            {(attachmentFile?.dataUrl || attachmentUrl.trim()) && (
-              <div className="flex flex-wrap items-center gap-3 rounded-xl border border-stone-200 bg-white p-2.5">
-                <img
-                  src={attachmentFile?.dataUrl || attachmentUrl.trim()}
-                  alt="Attachment preview"
-                  className="h-20 w-20 rounded-lg border border-stone-200 object-cover"
-                />
-                <div className="text-xs text-stone-700 space-y-0.5">
-                  <div className="font-semibold">
-                    {attachmentFile ? attachmentFile.filename : 'External Image URL'}
-                  </div>
-                  <div className="text-[11px] text-stone-500">
-                    {attachmentFile
-                      ? `${attachmentFile.mimeType} • ${(attachmentFile.sizeBytes / 1024).toFixed(1)} KB`
-                      : attachmentUrl.trim()}
-                  </div>
-                  <div className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-                    <Paperclip className="h-3 w-3" />
-                    Attached to WhatsApp
-                  </div>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <span className="text-xs text-stone-500">
-              Matching active attendees: <strong>{preview?.attendeeCount ?? 0}</strong>
-            </span>
-            <Button type="submit" disabled={sending || !preview?.attendeeCount}>
-              <Send className="h-4 w-4" />
-              {sending ? 'Sending WhatsApp...' : 'Send WhatsApp Broadcast'}
-            </Button>
-          </div>
-        </form>
-      </Card>
-
-      {/* 2. Delivery Logs Table */}
-      <Card className="overflow-x-auto">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200 px-4 py-3">
-          <h3 className="text-sm font-bold text-stone-900">WhatsApp &amp; Ticket Delivery Logs</h3>
-          <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-800">WhatsApp Only</span>
-        </div>
-        <table className="w-full text-left text-sm">
-          <thead className="border-b border-stone-200 bg-stone-50 text-xs uppercase text-stone-500">
-            <tr>
-              <th className="px-4 py-3">Channel</th>
-              <th className="px-4 py-3">Template / Subject</th>
-              <th className="px-4 py-3">Recipient</th>
-              <th className="px-4 py-3">Booking</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">Action</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-stone-100">
-            {(data?.data || []).map((n: Record<string, unknown>) => (
-              <tr key={String(n._id)}>
-                <td className="px-4 py-3 font-semibold">{String(n.channel)}</td>
-                <td className="px-4 py-3 text-xs">
-                  <div className="font-semibold text-stone-800">{String(n.subject || n.templateType)}</div>
-                  <div className="max-w-xs truncate text-stone-500">{String(n.messagePreview)}</div>
-                  {Boolean(n.hasAttachment) && (
-                    <div className="mt-1 inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
-                      <Paperclip className="h-3 w-3" />
-                      {String(n.attachmentName || 'Image attached')}
-                      {Number(n.attachmentCount || 0) > 1 ? ` (+${Number(n.attachmentCount) - 1})` : ''}
-                    </div>
-                  )}
-                </td>
-                <td className="px-4 py-3 text-xs">{String(n.recipient)}</td>
-                <td className="px-4 py-3 font-mono text-xs">{String(n.bookingReference || '—')}</td>
-                <td className="px-4 py-3">
-                  <StatusBadge status={String(n.status)} />
-                  {Boolean(n.lastError) && (
-                    <div className="mt-1 max-w-[180px] truncate text-[10px] text-red-600">{String(n.lastError)}</div>
-                  )}
-                </td>
-                <td className="px-4 py-3">
-                  <Button size="sm" variant="outline" onClick={() => retry(String(n._id))}>Resend</Button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
       </Card>
     </div>
   );

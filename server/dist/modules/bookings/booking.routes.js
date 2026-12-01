@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { z } from 'zod';
 import { createBookingSchema } from '@eventflow/shared';
 import { authenticate, requireRole } from '../../middleware/auth.middleware.js';
 import { validateBody } from '../../middleware/validate.middleware.js';
@@ -11,6 +12,8 @@ import { TicketModel } from '../tickets/ticket.model.js';
 import { PaymentModel } from '../payments/payment.model.js';
 import { NotificationLogModel } from '../notifications/notification.model.js';
 import { createBookingFromReservation } from './booking.service.js';
+import { updateManualWhatsAppShareStatus } from '../notifications/notification.service.js';
+import { recordAudit } from '../audit/audit.service.js';
 const router = Router();
 router.post('/', validateBody(createBookingSchema), async (req, res, next) => {
     try {
@@ -57,6 +60,12 @@ router.get('/', authenticate, requireRole('admin'), async (req, res, next) => {
         const filter = {};
         if (req.query.status)
             filter.status = String(req.query.status);
+        if (req.query.whatsappShareStatus === 'SENT') {
+            filter.whatsappShareStatus = 'SENT';
+        }
+        else if (req.query.whatsappShareStatus === 'NOT_SENT') {
+            filter.whatsappShareStatus = { $ne: 'SENT' };
+        }
         if (req.query.search) {
             const q = String(req.query.search).trim();
             const matchingTickets = await TicketModel.find({ ticketId: new RegExp(q, 'i') })
@@ -75,8 +84,59 @@ router.get('/', authenticate, requireRole('admin'), async (req, res, next) => {
             BookingModel.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
             BookingModel.countDocuments(filter),
         ]);
-        sendSuccess(res, items, {
+        const itemIds = items.map((b) => b._id);
+        const tickets = await TicketModel.find({
+            bookingId: { $in: itemIds },
+            status: { $ne: 'REISSUED' },
+        })
+            .sort({ createdAt: -1 })
+            .lean();
+        const ticketByBooking = new Map();
+        for (const t of tickets) {
+            const key = String(t.bookingId);
+            if (!ticketByBooking.has(key))
+                ticketByBooking.set(key, t);
+        }
+        const enriched = items.map((b) => ({
+            ...b,
+            whatsappShareStatus: b.whatsappShareStatus ?? 'NOT_SENT',
+            ticket: ticketByBooking.get(String(b._id)) ?? null,
+        }));
+        sendSuccess(res, enriched, {
             meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
+        });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+const whatsappShareStatusSchema = z.object({
+    sent: z.boolean(),
+    note: z.string().trim().max(500).optional(),
+});
+router.patch('/:id/whatsapp-status', authenticate, requireRole('admin'), validateBody(whatsappShareStatusSchema), async (req, res, next) => {
+    try {
+        const result = await updateManualWhatsAppShareStatus({
+            bookingId: String(req.params.id),
+            sent: req.body.sent,
+            adminUserId: req.user.id,
+            note: req.body.note,
+        });
+        await recordAudit({
+            actorId: req.user.id,
+            actorRole: 'admin',
+            actorEmail: req.user.email,
+            action: req.body.sent ? 'BOOKING_WHATSAPP_MARKED_SENT' : 'BOOKING_WHATSAPP_MARKED_NOT_SENT',
+            entityType: 'Booking',
+            entityId: String(result.booking._id),
+            entityReference: result.booking.bookingReference,
+            req,
+            metadata: { sent: req.body.sent },
+        });
+        sendSuccess(res, result.booking, {
+            message: req.body.sent
+                ? 'Registration marked as sent on WhatsApp'
+                : 'Registration marked as not sent',
         });
     }
     catch (err) {
