@@ -20,6 +20,21 @@ export function formatWaMeDigits(rawMobile?: string | null): string {
   return digits.length >= 10 ? digits : '';
 }
 
+export function getTicketDownloadHref(secureReference: string, format: 'pdf' | 'png'): string {
+  const apiBase = import.meta.env.VITE_API_BASE_URL || '/api/v1';
+  return `${apiBase}/tickets/pass/${secureReference}/download?format=${format}`;
+}
+
+function getTicketAbsoluteUrl(secureReference: string, format?: 'pdf' | 'png'): string | null {
+  if (!secureReference || typeof window === 'undefined') return null;
+  const origin = window.location.origin;
+  if (!format) {
+    return `${origin}/ticket/${secureReference}`;
+  }
+  const href = getTicketDownloadHref(secureReference, format);
+  return href.startsWith('http') ? href : `${origin}${href}`;
+}
+
 export function buildParticipantWhatsAppMessage(params: {
   participantName: string;
   bookingReference: string;
@@ -34,9 +49,8 @@ export function buildParticipantWhatsAppMessage(params: {
 }): string {
   if (params.customMessage?.trim()) return params.customMessage.trim();
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : '';
-  const ticketLink =
-    params.secureReference && origin ? `${origin}/ticket/${params.secureReference}` : null;
+  const ticketLink = params.secureReference ? getTicketAbsoluteUrl(params.secureReference) : null;
+  const imagePassUrl = params.secureReference ? getTicketAbsoluteUrl(params.secureReference, 'png') : null;
 
   const lines = [`Hello ${params.participantName || 'Participant'},`, ''];
 
@@ -58,9 +72,12 @@ export function buildParticipantWhatsAppMessage(params: {
   if (ticketLink) {
     lines.push(`Ticket Link: ${ticketLink}`);
   }
+  if (imagePassUrl) {
+    lines.push(`Ticket Image URL: ${imagePassUrl}`);
+  }
 
   lines.push('');
-  lines.push('Please see your event ticket attached.');
+  lines.push('Please find your official event image pass attached.');
 
   return lines.join('\n');
 }
@@ -69,11 +86,6 @@ export function buildWaMeLink(mobile: string | null | undefined, message: string
   const digits = formatWaMeDigits(mobile);
   if (!digits) return null;
   return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
-}
-
-export function getTicketDownloadHref(secureReference: string, format: 'pdf' | 'png'): string {
-  const apiBase = import.meta.env.VITE_API_BASE_URL || '/api/v1';
-  return `${apiBase}/tickets/pass/${secureReference}/download?format=${format}`;
 }
 
 function triggerFileDownload(href: string, filename: string) {
@@ -164,12 +176,12 @@ export function WhatsAppShareControls({
     if (secureReference) {
       triggerFileDownload(
         getTicketDownloadHref(secureReference, 'png'),
-        `${ticketId || bookingReference}.png`,
+        `${ticketId || bookingReference}-pass.png`,
       );
     }
 
     window.open(waMeHref, '_blank', 'noopener,noreferrer');
-    toast.info('PNG ticket downloaded. Attach it in WhatsApp, send, then click Mark as Sent.');
+    toast.info('Image pass (PNG) downloaded — attach the image in WhatsApp, send, then click Mark as Sent.');
   };
 
   const handleMarkAsSent = async () => {

@@ -37,6 +37,7 @@ export function buildManualWhatsAppMessage(params: {
   venueName?: string;
   venueCity?: string;
   ticketLink?: string | null;
+  imageUrl?: string | null;
 }): string {
   const venueText = [params.venueName, params.venueCity].filter(Boolean).join(', ');
   const lines = [
@@ -50,8 +51,12 @@ export function buildManualWhatsAppMessage(params: {
   if (params.ticketLink) {
     lines.push(`Ticket Link: ${params.ticketLink}`);
   }
+  if (params.imageUrl) {
+    lines.push(`Ticket Image URL: ${params.imageUrl}`);
+  }
+
   lines.push('');
-  lines.push('Please see your event ticket attached.');
+  lines.push('Please find your official event image pass attached.');
 
   return lines.join('\n');
 }
@@ -86,6 +91,10 @@ export async function updateManualWhatsAppShareStatus(params: {
 
     const frontendBase = env.FRONTEND_URL.replace(/\/+$/, '');
     const ticketLink = ticket ? `${frontendBase}/ticket/${ticket.secureReference}` : null;
+    const imageUrl = ticket
+      ? `${frontendBase}/api/v1/tickets/pass/${ticket.secureReference}/download?format=png`
+      : null;
+
     const preview = buildManualWhatsAppMessage({
       participantName: booking.primaryContact.fullName,
       bookingReference: booking.bookingReference,
@@ -96,6 +105,7 @@ export async function updateManualWhatsAppShareStatus(params: {
       venueName: event.venue.name,
       venueCity: event.venue.city,
       ticketLink,
+      imageUrl,
     });
 
     await NotificationLogModel.create({
@@ -185,6 +195,9 @@ export async function getManualShareQueueOverview(params: {
   const items = bookings.map((b) => {
     const ticket = ticketByBooking.get(String(b._id)) ?? null;
     const ticketLink = ticket ? `${frontendBase}/ticket/${ticket.secureReference}` : null;
+    const imageUrl = ticket
+      ? `${frontendBase}/api/v1/tickets/pass/${ticket.secureReference}/download?format=png`
+      : null;
     const shareMessage = buildManualWhatsAppMessage({
       participantName: b.primaryContact.fullName,
       bookingReference: b.bookingReference,
@@ -195,6 +208,7 @@ export async function getManualShareQueueOverview(params: {
       venueName: event.venue.name,
       venueCity: event.venue.city,
       ticketLink,
+      imageUrl,
     });
 
     return {
@@ -204,6 +218,7 @@ export async function getManualShareQueueOverview(params: {
       shareMessage,
       waMeUrl: buildWaMeUrl(b.primaryContact.mobile, shareMessage),
       ticketLink,
+      imageUrl,
     };
   });
 

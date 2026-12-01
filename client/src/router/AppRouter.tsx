@@ -105,7 +105,8 @@ export function AppRouter() {
           <Route path="staff" element={<AdminStaffPage />} />
           <Route path="devices" element={<AdminDevicesPage />} />
           <Route path="promo-codes" element={<AdminPromoCodesPage />} />
-          <Route path="notifications" element={<AdminNotificationsPage />} />
+          <Route path="whatsapp-tickets" element={<AdminNotificationsPage />} />
+          <Route path="notifications" element={<Navigate to="/admin/whatsapp-tickets" replace />} />
           <Route path="analytics" element={<AdminDashboardPage />} />
           <Route path="reports" element={<AdminReportsPage />} />
           <Route path="support" element={<AdminSupportPage />} />

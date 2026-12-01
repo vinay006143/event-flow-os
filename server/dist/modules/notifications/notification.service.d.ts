@@ -12,7 +12,6 @@ export declare function buildManualWhatsAppMessage(params: {
     eventSubtitle?: string;
     venueName?: string;
     venueCity?: string;
-    ticketLink?: string | null;
 }): string;
 export declare function buildWaMeUrl(mobile: string, message: string): string | null;
 export declare function updateManualWhatsAppShareStatus(params: {

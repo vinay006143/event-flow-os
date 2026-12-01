@@ -115,11 +115,14 @@ describe('Unit: Crypto, QR Security & State Machine', () => {
       ticketId: 'EFO-NOD-654321',
       eventName: 'Night of Devotion',
       ticketLink: 'http://localhost:5173/ticket/sec-123',
+      imageUrl: 'http://localhost:5173/api/v1/tickets/pass/sec-123/download?format=png',
     });
     expect(msg).toContain('Sita Devi');
+    expect(msg).toContain('Night of Devotion');
     expect(msg).toContain('EFO-NOD-654321');
     expect(msg).toContain('BK-NOD-123456');
     expect(msg).toContain('http://localhost:5173/ticket/sec-123');
+    expect(msg).toContain('http://localhost:5173/api/v1/tickets/pass/sec-123/download?format=png');
 
     const waUrl = buildWaMeUrl('9876543210', msg);
     expect(waUrl).toMatch(/^https:\/\/wa\.me\/919876543210\?text=/);

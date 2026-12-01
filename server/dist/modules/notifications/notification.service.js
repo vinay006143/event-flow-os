@@ -32,12 +32,9 @@ export function buildManualWhatsAppMessage(params) {
         `Event: ${params.eventName}${params.eventSubtitle ? ` (${params.eventSubtitle})` : ''}${venueText ? ` — ${venueText}` : ''}`,
         `Registration ID: ${params.ticketId || params.bookingReference}`,
         `Booking Reference: ${params.bookingReference}${params.groupSize && params.groupSize > 1 ? ` (${params.groupSize} Members)` : ''}`,
+        '',
+        'Please find your official event image pass attached.',
     ];
-    if (params.ticketLink) {
-        lines.push(`Ticket Link: ${params.ticketLink}`);
-    }
-    lines.push('');
-    lines.push('Please see your event ticket attached.');
     return lines.join('\n');
 }
 export function buildWaMeUrl(mobile, message) {
@@ -61,8 +58,6 @@ export async function updateManualWhatsAppShareStatus(params) {
                 .lean(),
             getOrCreateEventConfig(),
         ]);
-        const frontendBase = env.FRONTEND_URL.replace(/\/+$/, '');
-        const ticketLink = ticket ? `${frontendBase}/ticket/${ticket.secureReference}` : null;
         const preview = buildManualWhatsAppMessage({
             participantName: booking.primaryContact.fullName,
             bookingReference: booking.bookingReference,
@@ -72,7 +67,6 @@ export async function updateManualWhatsAppShareStatus(params) {
             eventSubtitle: event.subtitle,
             venueName: event.venue.name,
             venueCity: event.venue.city,
-            ticketLink,
         });
         await NotificationLogModel.create({
             bookingId: booking._id,
@@ -136,10 +130,8 @@ export async function getManualShareQueueOverview(params) {
         if (!ticketByBooking.has(key))
             ticketByBooking.set(key, t);
     }
-    const frontendBase = env.FRONTEND_URL.replace(/\/+$/, '');
     const items = bookings.map((b) => {
         const ticket = ticketByBooking.get(String(b._id)) ?? null;
-        const ticketLink = ticket ? `${frontendBase}/ticket/${ticket.secureReference}` : null;
         const shareMessage = buildManualWhatsAppMessage({
             participantName: b.primaryContact.fullName,
             bookingReference: b.bookingReference,
@@ -149,7 +141,6 @@ export async function getManualShareQueueOverview(params) {
             eventSubtitle: event.subtitle,
             venueName: event.venue.name,
             venueCity: event.venue.city,
-            ticketLink,
         });
         return {
             ...b,
@@ -157,7 +148,6 @@ export async function getManualShareQueueOverview(params) {
             ticket,
             shareMessage,
             waMeUrl: buildWaMeUrl(b.primaryContact.mobile, shareMessage),
-            ticketLink,
         };
     });
     return {

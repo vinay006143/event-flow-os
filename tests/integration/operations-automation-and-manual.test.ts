@@ -705,8 +705,11 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
     expect(shareItem).toBeTruthy();
     expect(shareItem.whatsappShareStatus).toBe('NOT_SENT');
     expect(shareItem.waMeUrl).toMatch(/^https:\/\/wa\.me\/919876500001\?text=/);
-    expect(decodeURIComponent(shareItem.waMeUrl)).toContain(ticket!.ticketId);
-    expect(decodeURIComponent(shareItem.waMeUrl)).toContain(bookingRef);
+    const decodedText = decodeURIComponent(shareItem.waMeUrl.split('?text=')[1] || '');
+    expect(decodedText).toContain(ticket!.ticketId);
+    expect(decodedText).toContain(bookingRef);
+    expect(decodedText).toContain(`/ticket/${ticket!.secureReference}`);
+    expect(decodedText).toContain(`/api/v1/tickets/pass/${ticket!.secureReference}/download?format=png`);
 
     // Admin marks booking as SENT via WhatsApp
     const markSent = await request(app)
