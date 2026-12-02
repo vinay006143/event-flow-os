@@ -11,9 +11,8 @@ import { BookingModel } from '../bookings/booking.model.js';
 import { AttendeeModel } from '../attendees/attendee.model.js';
 import { getOrCreateEventConfig } from '../event/event.service.js';
 import { issueTicketsForPaidBooking, reissueTicket, renderOrFetchTicketAsset, requestMyTicketsOtp, revokeTicket, verifyMyTicketsOtp, } from './ticket.service.js';
-import { sendOtpNotification } from '../notifications/notification.service.js';
 const router = Router();
-// Public OTP request for My Tickets
+// Public OTP request for My Tickets (displays OTP on-screen without mobile/WhatsApp dispatch)
 const otpReqSchema = z.object({
     mobile: z.string().trim().optional(),
     bookingReference: z.string().trim().optional(),
@@ -21,12 +20,7 @@ const otpReqSchema = z.object({
 router.post('/retrieve/request-otp', otpRateLimiter, validateBody(otpReqSchema), async (req, res, next) => {
     try {
         const result = await requestMyTicketsOtp(req.body);
-        await sendOtpNotification({
-            mobile: result.lookupKey,
-            otp: result.rawOtpForNotification,
-        });
-        const { rawOtpForNotification: _hidden, ...safeResponse } = result;
-        sendSuccess(res, safeResponse, { message: 'OTP sent to your registered WhatsApp number' });
+        sendSuccess(res, result, { message: 'Verification OTP generated' });
     }
     catch (err) {
         next(err);

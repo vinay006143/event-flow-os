@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
-import { KeyRound, Mail, MessageSquare, Send } from 'lucide-react';
+import { KeyRound, Mail, MessageSquare } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../../../services/api';
 import { Button, Card, Input, Select, StatusBadge } from '../../../components/ui/primitives';
@@ -14,7 +14,7 @@ export function MyTicketsPage() {
   const [bookingReference, setBookingReference] = useState('');
   const [otp, setOtp] = useState('');
   const [step, setStep] = useState<'REQUEST' | 'VERIFY' | 'LIST'>('REQUEST');
-  const [devOtpHint, setDevOtpHint] = useState<string | null>(null);
+  const [displayOtp, setDisplayOtp] = useState<string | null>(null);
   const [sessionData, setSessionData] = useState<{
     retrievalSessionToken: string;
     bookings: Array<Record<string, unknown>>;
@@ -30,11 +30,11 @@ export function MyTicketsPage() {
         mobile: mobile.trim() || undefined,
         bookingReference: bookingReference.trim() || undefined,
       });
-      setDevOtpHint(res.data.data.devOtp || null);
+      setDisplayOtp(res.data.data.displayOtp || res.data.data.devOtp || null);
       setStep('VERIFY');
-      toast.success(`OTP sent to ${res.data.data.maskedMobile}`);
+      toast.success('Verification OTP generated on screen');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Unable to send OTP');
+      toast.error(err instanceof Error ? err.message : 'Unable to generate OTP');
     } finally {
       setLoading(false);
     }
@@ -58,26 +58,13 @@ export function MyTicketsPage() {
     }
   };
 
-  const handleResend = async (bookingRef: string) => {
-    if (!sessionData) return;
-    try {
-      await api.post('/tickets/retrieve/resend', {
-        bookingReference: bookingRef,
-        retrievalSessionToken: sessionData.retrievalSessionToken,
-      });
-      toast.success('Tickets queued for WhatsApp resend');
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Resend failed');
-    }
-  };
-
   return (
     <div className="mx-auto max-w-4xl px-4 py-12">
       <div className="mb-8">
-        <span className="text-xs font-semibold uppercase tracking-widest text-amber-700">OTP-Protected Access</span>
+        <span className="text-xs font-semibold uppercase tracking-widest text-amber-700">Ticket Access</span>
         <h1 className="font-display mt-1 text-3xl font-bold text-stone-900">Retrieve My Tickets</h1>
         <p className="mt-1 text-sm text-stone-600">
-          Verify your registered mobile number or booking reference via one-time passcode to access all individual passes.
+          Enter your registered mobile number or booking reference to view your verification OTP and access your passes.
         </p>
       </div>
 
@@ -102,7 +89,7 @@ export function MyTicketsPage() {
               />
             </div>
             <Button type="submit" className="w-full" disabled={loading}>
-              <KeyRound className="h-4 w-4" /> {loading ? 'Sending OTP...' : 'Request Verification OTP'}
+              <KeyRound className="h-4 w-4" /> {loading ? 'Generating OTP...' : 'Get Verification OTP'}
             </Button>
           </form>
         </Card>
@@ -111,15 +98,18 @@ export function MyTicketsPage() {
       {step === 'VERIFY' && (
         <Card className="max-w-lg p-6">
           <form onSubmit={handleVerifyOtp} className="space-y-4">
-            <p className="text-sm text-stone-700">Enter the 6-digit OTP sent to your registered contact.</p>
-            {devOtpHint && (
-              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                <strong>Development Mode OTP:</strong> <span className="font-mono font-bold">{devOtpHint}</span>
+            <p className="text-sm text-stone-700">
+              Enter the 6-digit verification OTP shown below to view your tickets.
+            </p>
+            {displayOtp && (
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-3.5 text-sm text-amber-950">
+                <div className="text-xs font-medium text-amber-800">Your Verification OTP</div>
+                <div className="mt-1 font-mono text-2xl font-bold tracking-widest text-amber-900">{displayOtp}</div>
               </div>
             )}
             <Input
               required
-              placeholder="6-digit OTP"
+              placeholder="Enter 6-digit OTP"
               value={otp}
               onChange={(e) => setOtp(e.target.value)}
             />
@@ -147,9 +137,6 @@ export function MyTicketsPage() {
                     <StatusBadge status={String(b.status)} />
                   </div>
                 </div>
-                <Button variant="outline" size="sm" onClick={() => handleResend(String(b.bookingReference))}>
-                  <Send className="h-3.5 w-3.5" /> Resend via WhatsApp
-                </Button>
               </div>
 
               <div className="grid gap-6 sm:grid-cols-2">

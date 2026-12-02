@@ -26,8 +26,4 @@ export declare function getManualShareQueueOverview(params: {
     skip: number;
     limit: number;
 }): Promise<ManualShareOverviewResult>;
-export declare function sendOtpNotification(params: {
-    mobile: string;
-    otp: string;
-}): Promise<void>;
 //# sourceMappingURL=notification.service.d.ts.map

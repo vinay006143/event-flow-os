@@ -153,7 +153,7 @@ export async function renderOrFetchTicketAsset(
   format: 'pdf' | 'png',
 ): Promise<Buffer> {
   const key = format === 'pdf' ? ticket.pdfStorageKey : ticket.imageStorageKey;
-  if (key) {
+  if (key && (format === 'pdf' || key.includes('shiva-8x14-v2.png'))) {
     try {
       return await storageService.getObject(key);
     } catch {
@@ -169,12 +169,15 @@ export async function renderOrFetchTicketAsset(
       ? await renderTicketPdf(ticket, eventConfig)
       : await renderTicketPng(ticket, eventConfig, attendee?.age);
 
-  const ext = format === 'pdf' ? 'pdf' : 'shiva-8x14.png';
+  const ext = format === 'pdf' ? 'pdf' : 'shiva-8x14-v2.png';
   const savedKey = await storageService.putObject(
     `tickets/${ticket.bookingReference}/${ticket.ticketId}-${ext}`,
     buf,
     format === 'pdf' ? 'application/pdf' : 'image/png',
   );
+  if (key && key !== savedKey) {
+    await storageService.deleteObject(key).catch(() => undefined);
+  }
   if (format === 'pdf') ticket.pdfStorageKey = savedKey;
   else ticket.imageStorageKey = savedKey;
   await ticket.save();
@@ -330,9 +333,8 @@ export async function requestMyTicketsOtp(params: { mobile?: string; bookingRefe
     maskedMobile,
     targetEmail: booking.primaryContact.email,
     expiresInMinutes: env.OTP_EXPIRES_MINUTES,
-    // In development/test mode without live SMS gateway, expose devOtp for verification
-    ...(env.NODE_ENV !== 'production' ? { devOtp: otp } : {}),
-    rawOtpForNotification: otp,
+    displayOtp: otp,
+    devOtp: otp,
   };
 }
 

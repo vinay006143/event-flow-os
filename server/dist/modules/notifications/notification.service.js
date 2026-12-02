@@ -1,7 +1,6 @@
 import mongoose from 'mongoose';
 import { buildWhatsAppShareUrl, buildWhatsAppTicketMessage, formatWaMeNumber, } from '@eventflow/shared';
 import { env } from '../../config/env.js';
-import { logger } from '../../config/logger.js';
 import { NotificationLogModel } from './notification.model.js';
 import { BookingModel } from '../bookings/booking.model.js';
 import { TicketModel } from '../tickets/ticket.model.js';
@@ -160,19 +159,5 @@ export async function getManualShareQueueOverview(params) {
             notSentCount: Math.max(0, totalPaid - sentCount),
         },
     };
-}
-export async function sendOtpNotification(params) {
-    logger.info({ mobile: params.mobile }, '[MANUAL MODE] Verification OTP issued (automatic WhatsApp dispatch is disabled)');
-    await NotificationLogModel.create({
-        channel: 'WHATSAPP',
-        templateType: 'OTP',
-        recipient: params.mobile,
-        messagePreview: `Verification OTP generated (valid ${env.OTP_EXPIRES_MINUTES} min)`,
-        status: 'SENT',
-        providerMode: 'manual',
-        attempts: 1,
-        maxAttempts: 1,
-        sentAt: new Date(),
-    });
 }
 //# sourceMappingURL=notification.service.js.map

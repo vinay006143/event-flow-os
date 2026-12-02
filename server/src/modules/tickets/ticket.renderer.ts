@@ -1,14 +1,42 @@
 import fs from 'fs/promises';
+import { existsSync } from 'fs';
+import { createRequire } from 'module';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import QRCode from 'qrcode';
 import PDFDocument from 'pdfkit';
 import sharp from 'sharp';
+import { Resvg } from '@resvg/resvg-js';
 import type { IEventConfig } from '../event/event.model.js';
 import type { ITicket } from './ticket.model.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
 let cachedGodBackdropBase64: string | null | undefined;
+let cachedFontFiles: string[] | undefined;
+
+function getBundledFontFiles(): string[] {
+  if (cachedFontFiles) return cachedFontFiles;
+  const fontSpecs = [
+    'dejavu-fonts-ttf/ttf/DejaVuSans.ttf',
+    'dejavu-fonts-ttf/ttf/DejaVuSans-Bold.ttf',
+    'dejavu-fonts-ttf/ttf/DejaVuSerif.ttf',
+    'dejavu-fonts-ttf/ttf/DejaVuSerif-Bold.ttf',
+    'dejavu-fonts-ttf/ttf/DejaVuSansMono.ttf',
+    'dejavu-fonts-ttf/ttf/DejaVuSansMono-Bold.ttf',
+  ];
+  const resolved: string[] = [];
+  for (const spec of fontSpecs) {
+    try {
+      const p = require.resolve(spec);
+      if (existsSync(p)) resolved.push(p);
+    } catch {
+      // ignore if optional font is unavailable
+    }
+  }
+  cachedFontFiles = resolved;
+  return resolved;
+}
 
 async function getGodBackdropBase64(): Promise<string | null> {
   if (cachedGodBackdropBase64 !== undefined) return cachedGodBackdropBase64;
@@ -155,38 +183,38 @@ export async function renderTicketPng(
 
       <!-- Right VIP / Standard Pill -->
       <rect x="692" y="112" width="192" height="44" rx="22" fill="${isVip ? 'url(#gold)' : '#04091b'}" fill-opacity="${isVip ? '1' : '0.88'}" stroke="#FBBF24" stroke-width="1.8"/>
-      <text x="788" y="140" text-anchor="middle" fill="${isVip ? '#040817' : '#FEF08A'}" font-family="Arial, sans-serif" font-size="17" font-weight="bold" letter-spacing="1.5">${isVip ? 'VIP ID PASS' : 'STANDARD'}</text>
+      <text x="788" y="140" text-anchor="middle" fill="${isVip ? '#040817' : '#FEF08A'}" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="bold" letter-spacing="1.5">${isVip ? 'VIP ID PASS' : 'STANDARD'}</text>
 
       <!-- Centered Event Header Text over Smooth Dark Fade -->
-      <text x="480" y="428" text-anchor="middle" fill="#FDE047" font-family="Arial, sans-serif" font-size="17" font-weight="bold" letter-spacing="5">${escapeXml((event.ticketTemplate.headerText || 'OFFICIAL ENTRY PASS').toUpperCase())}</text>
-      <text x="480" y="486" text-anchor="middle" fill="#FFFFFF" font-family="Georgia, serif" font-size="52" font-weight="bold">${escapeXml(event.name)}</text>
-      <text x="480" y="524" text-anchor="middle" fill="#F8FAFC" font-family="Arial, sans-serif" font-size="22" font-weight="bold" letter-spacing="1.5">${escapeXml(event.subtitle || 'Nirantaram Sanatanam')}</text>
+      <text x="480" y="428" text-anchor="middle" fill="#FDE047" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="bold" letter-spacing="5">${escapeXml((event.ticketTemplate.headerText || 'OFFICIAL ENTRY PASS').toUpperCase())}</text>
+      <text x="480" y="486" text-anchor="middle" fill="#FFFFFF" font-family="DejaVu Serif, Georgia, serif" font-size="52" font-weight="bold">${escapeXml(event.name)}</text>
+      <text x="480" y="524" text-anchor="middle" fill="#F8FAFC" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold" letter-spacing="1.5">${escapeXml(event.subtitle || 'Nirantaram Sanatanam')}</text>
 
       <!-- 2. Clean Warm Cream Ticket Card Inside Navy Frame -->
       <rect x="74" y="566" width="812" height="946" rx="34" fill="#FAF6ED"/>
 
       <!-- Pass Holder Identity + Issued Status -->
-      <text x="114" y="624" fill="#92400E" font-family="Arial, sans-serif" font-size="16" font-weight="bold" letter-spacing="3">PASS HOLDER IDENTITY</text>
-      <text x="114" y="678" fill="#0F172A" font-family="Georgia, serif" font-size="${attendeeFontSize}" font-weight="bold">${escapeXml(attendeeDisplay)}</text>
-      <text x="114" y="718" fill="#B45309" font-family="Arial, sans-serif" font-size="22" font-weight="bold">${escapeXml(ticketTypeDisplay)}</text>
+      <text x="114" y="624" fill="#92400E" font-family="DejaVu Sans, Arial, sans-serif" font-size="16" font-weight="bold" letter-spacing="3">PASS HOLDER IDENTITY</text>
+      <text x="114" y="678" fill="#0F172A" font-family="DejaVu Serif, Georgia, serif" font-size="${attendeeFontSize}" font-weight="bold">${escapeXml(attendeeDisplay)}</text>
+      <text x="114" y="718" fill="#B45309" font-family="DejaVu Sans, Arial, sans-serif" font-size="22" font-weight="bold">${escapeXml(ticketTypeDisplay)}</text>
 
       <rect x="676" y="610" width="166" height="44" rx="22" fill="#ECFDF5" stroke="#16A34A" stroke-width="1.8"/>
-      <text x="759" y="638" text-anchor="middle" fill="#15803D" font-family="Arial, sans-serif" font-size="17" font-weight="bold">${escapeXml(ticket.status)}</text>
+      <text x="759" y="638" text-anchor="middle" fill="#15803D" font-family="DejaVu Sans, Arial, sans-serif" font-size="17" font-weight="bold">${escapeXml(ticket.status)}</text>
 
       <!-- Contained White Info Ledger Box (strictly zero text overflow) -->
       <rect x="114" y="748" width="732" height="222" rx="22" fill="#FFFFFF" stroke="#E7E5E4" stroke-width="1.5"/>
 
-      <text x="142" y="782" fill="#78716C" font-family="Arial, sans-serif" font-size="14" font-weight="bold" letter-spacing="2">DATE &amp; GATES</text>
-      <text x="142" y="814" fill="#0F172A" font-family="Arial, sans-serif" font-size="21" font-weight="bold">${escapeXml(dateLineSafe)}</text>
-      ${gatesSubLine ? `<text x="142" y="840" fill="#57534E" font-family="Arial, sans-serif" font-size="18" font-weight="bold">${escapeXml(gatesSubLine)}</text>` : ''}
+      <text x="142" y="782" fill="#78716C" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" letter-spacing="2">DATE &amp; GATES</text>
+      <text x="142" y="814" fill="#0F172A" font-family="DejaVu Sans, Arial, sans-serif" font-size="21" font-weight="bold">${escapeXml(dateLineSafe)}</text>
+      ${gatesSubLine ? `<text x="142" y="840" fill="#57534E" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="bold">${escapeXml(gatesSubLine)}</text>` : ''}
 
       <line x1="142" y1="854" x2="818" y2="854" stroke="#F5F5F4" stroke-width="1.5"/>
-      <text x="142" y="882" fill="#78716C" font-family="Arial, sans-serif" font-size="14" font-weight="bold" letter-spacing="2">VENUE</text>
-      <text x="142" y="914" fill="#0F172A" font-family="Arial, sans-serif" font-size="21" font-weight="bold">${escapeXml(venueLine)}</text>
+      <text x="142" y="882" fill="#78716C" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" letter-spacing="2">VENUE</text>
+      <text x="142" y="914" fill="#0F172A" font-family="DejaVu Sans, Arial, sans-serif" font-size="21" font-weight="bold">${escapeXml(venueLine)}</text>
 
       <line x1="142" y1="928" x2="818" y2="928" stroke="#F5F5F4" stroke-width="1.5"/>
-      <text x="142" y="954" fill="#78716C" font-family="Arial, sans-serif" font-size="14" font-weight="bold" letter-spacing="1.5">ADMIT: <tspan fill="#0F172A">${escapeXml(ageText)}</tspan></text>
-      <text x="480" y="954" fill="#78716C" font-family="Arial, sans-serif" font-size="14" font-weight="bold" letter-spacing="1.5">MOBILE: <tspan fill="#0F172A" font-family="Courier New, monospace">${escapeXml(maskedMobile)}</tspan></text>
+      <text x="142" y="954" fill="#78716C" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" letter-spacing="1.5">ADMIT: <tspan fill="#0F172A">${escapeXml(ageText)}</tspan></text>
+      <text x="480" y="954" fill="#78716C" font-family="DejaVu Sans, Arial, sans-serif" font-size="14" font-weight="bold" letter-spacing="1.5">MOBILE: <tspan fill="#0F172A" font-family="DejaVu Sans Mono, Courier New, monospace">${escapeXml(maskedMobile)}</tspan></text>
 
       <!-- 3. Perforated Tear Line & Navy Cutouts -->
       <line x1="114" y1="1008" x2="846" y2="1008" stroke="#D6D3D1" stroke-width="2.5" stroke-dasharray="10 10"/>
@@ -198,12 +226,12 @@ export async function renderTicketPng(
       <image x="310" y="1048" width="340" height="340" href="data:image/png;base64,${qrBase64}"/>
 
       <!-- Ticket ID & Booking Reference -->
-      <text x="480" y="1444" text-anchor="middle" fill="#0F172A" font-family="Courier New, monospace" font-size="31" font-weight="bold" letter-spacing="3">${escapeXml(ticket.ticketId)}</text>
-      <text x="480" y="1484" text-anchor="middle" fill="#57534E" font-family="Arial, sans-serif" font-size="18" font-weight="bold" letter-spacing="1">BOOKING REF: ${escapeXml(ticket.bookingReference)} • ${escapeXml(admitFooterText)}</text>
+      <text x="480" y="1444" text-anchor="middle" fill="#0F172A" font-family="DejaVu Sans Mono, Courier New, monospace" font-size="31" font-weight="bold" letter-spacing="3">${escapeXml(ticket.ticketId)}</text>
+      <text x="480" y="1484" text-anchor="middle" fill="#57534E" font-family="DejaVu Sans, Arial, sans-serif" font-size="18" font-weight="bold" letter-spacing="1">BOOKING REF: ${escapeXml(ticket.bookingReference)} • ${escapeXml(admitFooterText)}</text>
 
       <!-- 5. Luxury Navy Footer -->
-      <text x="480" y="1572" text-anchor="middle" fill="#FDE047" font-family="Arial, sans-serif" font-size="19" font-weight="bold" letter-spacing="3">${escapeXml((event.subtitle || 'NIRANTARAM SANATANAM').toUpperCase())} • RAJAMAHENDRAVARAM</text>
-      <text x="480" y="1608" text-anchor="middle" fill="#CBD5E1" font-family="Arial, sans-serif" font-size="16">Enquiries: ${escapeXml(event.contact.phone)} • Present this 8:14 QR Pass at Entry Gate</text>
+      <text x="480" y="1572" text-anchor="middle" fill="#FDE047" font-family="DejaVu Sans, Arial, sans-serif" font-size="19" font-weight="bold" letter-spacing="3">${escapeXml((event.subtitle || 'NIRANTARAM SANATANAM').toUpperCase())} • RAJAMAHENDRAVARAM</text>
+      <text x="480" y="1608" text-anchor="middle" fill="#CBD5E1" font-family="DejaVu Sans, Arial, sans-serif" font-size="16">Enquiries: ${escapeXml(event.contact.phone)} • Present this 8:14 QR Pass at Entry Gate</text>
     </g>
 
     <!-- Subtle Gold Frame & Outer Gold Stroke -->
@@ -211,7 +239,15 @@ export async function renderTicketPng(
     <rect x="34" y="34" width="892" height="1612" rx="42" fill="none" stroke="url(#gold)" stroke-width="3.5"/>
   </svg>`;
 
-  return sharp(Buffer.from(svg)).png({ quality: 95 }).toBuffer();
+  const resvg = new Resvg(svg, {
+    fitTo: { mode: 'width', value: 960 },
+    font: {
+      fontFiles: getBundledFontFiles(),
+      loadSystemFonts: true,
+      defaultFontFamily: 'DejaVu Sans',
+    },
+  });
+  return Buffer.from(resvg.render().asPng());
 }
 
 export async function renderTicketPdf(ticket: ITicket, event: IEventConfig): Promise<Buffer> {

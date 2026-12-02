@@ -200,7 +200,8 @@ describe('E2E & Integration: EventFlow OS Complete Platform', () => {
       .post('/api/v1/tickets/retrieve/request-otp')
       .send({ bookingReference: booking.bookingReference });
     expect(otpReq.status).toBe(200);
-    const devOtp = otpReq.body.data.devOtp;
+    expect(otpReq.body.data.displayOtp).toMatch(/^\d{6}$/);
+    const devOtp = otpReq.body.data.displayOtp || otpReq.body.data.devOtp;
 
     const otpVerify = await request(app)
       .post('/api/v1/tickets/retrieve/verify-otp')

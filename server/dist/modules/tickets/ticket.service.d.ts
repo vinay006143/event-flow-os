@@ -17,12 +17,12 @@ export declare function requestMyTicketsOtp(params: {
     mobile?: string;
     bookingReference?: string;
 }): Promise<{
-    rawOtpForNotification: string;
-    devOtp?: string | undefined;
     lookupKey: string;
     maskedMobile: string;
     targetEmail: string | undefined;
     expiresInMinutes: number;
+    displayOtp: string;
+    devOtp: string;
 }>;
 export declare function verifyMyTicketsOtp(params: {
     mobile?: string;
