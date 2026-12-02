@@ -32,6 +32,7 @@ import {
   AdminRefundsPage,
   AdminTicketsPage,
 } from '../apps/admin/pages/AdminOperationsPages';
+import { AdminRegisterPage } from '../apps/admin/pages/AdminRegisterPage';
 import {
   AdminAuditLogsPage,
   AdminDevicesPage,
@@ -95,6 +96,7 @@ export function AppRouter() {
           <Route path="event-settings" element={<AdminEventSettingsPage />} />
           <Route path="ticket-types" element={<AdminTicketTypesPage />} />
           <Route path="registration-forms" element={<AdminRegistrationFormsPage />} />
+          <Route path="register" element={<AdminRegisterPage />} />
           <Route path="bookings" element={<AdminBookingsPage />} />
           <Route path="attendees" element={<AdminAttendeesPage />} />
           <Route path="payments" element={<AdminPaymentsPage />} />

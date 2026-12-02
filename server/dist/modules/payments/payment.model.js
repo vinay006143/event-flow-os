@@ -5,7 +5,7 @@ const paymentSchema = new Schema({
     providerTransactionId: { type: String, index: true },
     bookingId: { type: Schema.Types.ObjectId, ref: 'Booking', required: true, index: true },
     bookingReference: { type: String, required: true, index: true },
-    provider: { type: String, enum: ['PHONEPE', 'PHONEPE_DEV'], required: true },
+    provider: { type: String, enum: ['PHONEPE', 'PHONEPE_DEV', 'ADMIN_MANUAL'], required: true },
     amount: { type: Number, required: true, min: 0 },
     amountPaise: { type: Number, required: true, min: 0 },
     currency: { type: String, default: 'INR' },

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BarChart,
   Bar,
@@ -211,6 +211,7 @@ export function AdminDashboardPage() {
 }
 
 export function EventDayControlCenterPage() {
+  const queryClient = useQueryClient();
   const { data, isLoading, refetch } = useQuery({
     queryKey: ['event-day-control'],
     queryFn: async () => (await api.get('/analytics/event-day')).data.data,
@@ -222,6 +223,7 @@ export function EventDayControlCenterPage() {
       await api.post('/system/emergency', { action, confirm: true });
       toast.success(`Executed ${action}`);
       refetch();
+      queryClient.invalidateQueries({ queryKey: ['public-event'] });
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Action failed');
     }
@@ -250,6 +252,17 @@ export function EventDayControlCenterPage() {
           </Button>
           <Button
             size="sm"
+            variant={operations.registrationOpen !== false ? 'danger' : 'primary'}
+            onClick={() =>
+              triggerEmergencyToggle(
+                operations.registrationOpen !== false ? 'SUSPEND_REGISTRATION' : 'RESUME_REGISTRATION',
+              )
+            }
+          >
+            {operations.registrationOpen !== false ? 'Suspend Registrations' : 'Resume Registrations'}
+          </Button>
+          <Button
+            size="sm"
             variant={operations.checkinOpen ? 'danger' : 'primary'}
             onClick={() => triggerEmergencyToggle(operations.checkinOpen ? 'PAUSE_CHECKIN' : 'RESUME_CHECKIN')}
           >
@@ -273,6 +286,9 @@ export function EventDayControlCenterPage() {
       <div className="flex flex-wrap gap-2 text-xs">
         <span className={`rounded-full px-3 py-1 font-bold ${operations.salesOpen ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/60' : 'bg-red-950 text-red-300 border border-red-700'}`}>
           Sales: {operations.salesOpen ? 'OPEN' : 'PAUSED'}
+        </span>
+        <span className={`rounded-full px-3 py-1 font-bold ${operations.registrationOpen !== false ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/60' : 'bg-red-950 text-red-300 border border-red-700'}`}>
+          Public Registration: {operations.registrationOpen !== false ? 'OPEN' : 'SUSPENDED'}
         </span>
         <span className={`rounded-full px-3 py-1 font-bold ${operations.checkoutEnabled ? 'bg-emerald-950 text-emerald-300 border border-emerald-700/60' : 'bg-red-950 text-red-300 border border-red-700'}`}>
           Checkout: {operations.checkoutEnabled ? 'ENABLED' : 'DISABLED'}

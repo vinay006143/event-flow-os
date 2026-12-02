@@ -5,7 +5,7 @@ export interface IPayment extends Document {
     providerTransactionId?: string;
     bookingId: mongoose.Types.ObjectId;
     bookingReference: string;
-    provider: 'PHONEPE' | 'PHONEPE_DEV';
+    provider: 'PHONEPE' | 'PHONEPE_DEV' | 'ADMIN_MANUAL';
     amount: number;
     amountPaise: number;
     currency: string;

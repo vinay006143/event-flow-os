@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { createBookingSchema } from '@eventflow/shared';
+import { adminConfirmPaymentSchema, adminCreateBookingSchema, createBookingSchema } from '@eventflow/shared';
 import { authenticate, requireRole } from '../../middleware/auth.middleware.js';
 import { validateBody } from '../../middleware/validate.middleware.js';
 import { getPagination, sendSuccess } from '../../utils/response.js';
@@ -11,7 +11,7 @@ import { AttendeeModel } from '../attendees/attendee.model.js';
 import { TicketModel } from '../tickets/ticket.model.js';
 import { PaymentModel } from '../payments/payment.model.js';
 import { NotificationLogModel } from '../notifications/notification.model.js';
-import { createBookingFromReservation, deleteBookingCascade } from './booking.service.js';
+import { confirmAdminBookingPayment, createAdminBooking, createBookingFromReservation, deleteBookingCascade, } from './booking.service.js';
 import { updateManualWhatsAppShareStatus } from '../notifications/notification.service.js';
 import { recordAudit } from '../audit/audit.service.js';
 const router = Router();
@@ -54,6 +54,29 @@ router.get('/public/:bookingReference', async (req, res, next) => {
     }
 });
 // Admin endpoints
+router.post('/admin', authenticate, requireRole('admin'), validateBody(adminCreateBookingSchema), async (req, res, next) => {
+    try {
+        const result = await createAdminBooking(req.body, { id: req.user.id, email: req.user.email }, req);
+        sendSuccess(res, result, {
+            statusCode: 201,
+            message: req.body.paymentStatus === 'PAID'
+                ? 'Participant registered and ticket issued'
+                : 'Participant registered (payment pending confirmation)',
+        });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.post('/:id/confirm-payment', authenticate, requireRole('admin'), validateBody(adminConfirmPaymentSchema), async (req, res, next) => {
+    try {
+        const result = await confirmAdminBookingPayment(String(req.params.id), req.body, { id: req.user.id, email: req.user.email }, req);
+        sendSuccess(res, result, { message: 'Payment confirmed and ticket issued' });
+    }
+    catch (err) {
+        next(err);
+    }
+});
 router.get('/', authenticate, requireRole('admin'), async (req, res, next) => {
     try {
         const { page, limit, skip } = getPagination(req.query);

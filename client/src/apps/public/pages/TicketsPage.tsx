@@ -97,7 +97,13 @@ export function TicketsPage() {
         </p>
       </div>
 
-      {event && !event.operations.salesOpen && (
+      {event && event.operations.registrationOpen === false && (
+        <div className="mb-6 flex items-center gap-3 rounded-2xl border border-red-300 bg-red-50 p-4 text-sm font-semibold text-red-800">
+          <AlertCircle className="h-5 w-5 shrink-0" />
+          Admin suspended registrations. Online ticket registration is currently closed.
+        </div>
+      )}
+      {event && event.operations.registrationOpen !== false && !event.operations.salesOpen && (
         <div className="mb-6 flex items-center gap-3 rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-800">
           <AlertCircle className="h-5 w-5 shrink-0" />
           Ticket sales are currently paused by the event administrator.
@@ -111,7 +117,11 @@ export function TicketsPage() {
             const qty = quantities[id] || 0;
             const available = Number(tt.availableQuantity);
             const maxAllowed = Math.min(available, Number(tt.maxPerBooking || 10));
-            const onSale = Boolean(tt.onSale) && available > 0 && event?.operations?.salesOpen !== false;
+            const onSale =
+              Boolean(tt.onSale) &&
+              available > 0 &&
+              event?.operations?.salesOpen !== false &&
+              event?.operations?.registrationOpen !== false;
 
             return (
               <Card key={id} className="p-6">

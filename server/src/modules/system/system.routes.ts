@@ -135,6 +135,8 @@ const emergencyActionSchema = z.object({
   action: z.enum([
     'PAUSE_SALES',
     'RESUME_SALES',
+    'SUSPEND_REGISTRATION',
+    'RESUME_REGISTRATION',
     'DISABLE_CHECKOUT',
     'ENABLE_CHECKOUT',
     'PAUSE_CHECKIN',
@@ -162,6 +164,10 @@ router.post(
         await updateEventConfig({ operations: { salesOpen: false } as never }, actor, req);
       } else if (action === 'RESUME_SALES') {
         await updateEventConfig({ operations: { salesOpen: true } as never }, actor, req);
+      } else if (action === 'SUSPEND_REGISTRATION') {
+        await updateEventConfig({ operations: { registrationOpen: false } as never }, actor, req);
+      } else if (action === 'RESUME_REGISTRATION') {
+        await updateEventConfig({ operations: { registrationOpen: true } as never }, actor, req);
       } else if (action === 'DISABLE_CHECKOUT') {
         await updateEventConfig({ operations: { checkoutEnabled: false } as never }, actor, req);
       } else if (action === 'ENABLE_CHECKOUT') {

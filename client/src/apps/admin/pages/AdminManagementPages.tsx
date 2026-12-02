@@ -1588,6 +1588,8 @@ export function AdminEmergencyPage() {
           </div>
         </div>
         <div className="mt-5 flex flex-wrap gap-3">
+          <Button variant="danger" onClick={() => runEmergency('SUSPEND_REGISTRATION')}>Suspend Public Registrations</Button>
+          <Button variant="outline" onClick={() => runEmergency('RESUME_REGISTRATION')}>Resume Public Registrations</Button>
           <Button variant="danger" onClick={() => runEmergency('PAUSE_SALES')}>Pause Ticket Sales</Button>
           <Button variant="outline" onClick={() => runEmergency('RESUME_SALES')}>Resume Ticket Sales</Button>
           <Button variant="danger" onClick={() => runEmergency('DISABLE_CHECKOUT')}>Disable Checkout</Button>

@@ -176,6 +176,72 @@ export declare const createBookingSchema: z.ZodObject<{
     whatsappOptIn?: boolean | undefined;
 }>;
 export type CreateBookingInput = z.infer<typeof createBookingSchema>;
+export declare const adminCreateBookingSchema: z.ZodObject<{
+    items: z.ZodArray<z.ZodObject<{
+        ticketTypeId: z.ZodString;
+        quantity: z.ZodNumber;
+    }, "strip", z.ZodTypeAny, {
+        ticketTypeId: string;
+        quantity: number;
+    }, {
+        ticketTypeId: string;
+        quantity: number;
+    }>, "many">;
+    primaryContact: z.ZodObject<{
+        fullName: z.ZodString;
+        mobile: z.ZodEffects<z.ZodString, string, unknown>;
+        email: z.ZodUnion<[z.ZodOptional<z.ZodString>, z.ZodLiteral<"">]>;
+    }, "strip", z.ZodTypeAny, {
+        fullName: string;
+        mobile: string;
+        email?: string | undefined;
+    }, {
+        fullName: string;
+        email?: string | undefined;
+        mobile?: unknown;
+    }>;
+    paymentStatus: z.ZodEnum<["PAID", "PENDING_PAYMENT"]>;
+    paymentNote: z.ZodOptional<z.ZodString>;
+    promoCode: z.ZodEffects<z.ZodNullable<z.ZodOptional<z.ZodString>>, string | undefined, string | null | undefined>;
+    whatsappOptIn: z.ZodDefault<z.ZodBoolean>;
+}, "strip", z.ZodTypeAny, {
+    items: {
+        ticketTypeId: string;
+        quantity: number;
+    }[];
+    primaryContact: {
+        fullName: string;
+        mobile: string;
+        email?: string | undefined;
+    };
+    whatsappOptIn: boolean;
+    paymentStatus: "PAID" | "PENDING_PAYMENT";
+    promoCode?: string | undefined;
+    paymentNote?: string | undefined;
+}, {
+    items: {
+        ticketTypeId: string;
+        quantity: number;
+    }[];
+    primaryContact: {
+        fullName: string;
+        email?: string | undefined;
+        mobile?: unknown;
+    };
+    paymentStatus: "PAID" | "PENDING_PAYMENT";
+    promoCode?: string | null | undefined;
+    whatsappOptIn?: boolean | undefined;
+    paymentNote?: string | undefined;
+}>;
+export type AdminCreateBookingInput = z.infer<typeof adminCreateBookingSchema>;
+export declare const adminConfirmPaymentSchema: z.ZodObject<{
+    paymentNote: z.ZodOptional<z.ZodString>;
+}, "strip", z.ZodTypeAny, {
+    paymentNote?: string | undefined;
+}, {
+    paymentNote?: string | undefined;
+}>;
+export type AdminConfirmPaymentInput = z.infer<typeof adminConfirmPaymentSchema>;
 export declare const loginSchema: z.ZodObject<{
     email: z.ZodString;
     password: z.ZodString;

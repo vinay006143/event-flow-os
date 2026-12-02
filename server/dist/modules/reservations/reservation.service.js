@@ -16,7 +16,10 @@ export async function createInventoryReservation(input) {
             return existing;
     }
     const eventConfig = await getOrCreateEventConfig();
-    if (!eventConfig.operations.salesOpen || !eventConfig.operations.registrationOpen) {
+    if (!eventConfig.operations.registrationOpen) {
+        throw new BadRequestError('Admin suspended registrations', 'REGISTRATION_SUSPENDED');
+    }
+    if (!eventConfig.operations.salesOpen) {
         throw new BadRequestError('Ticket sales are currently paused by the organizer', 'SALES_PAUSED');
     }
     // Merge duplicate ticketTypeIds in request

@@ -22,6 +22,7 @@ import {
   Smartphone,
   Tag,
   Ticket,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
@@ -39,6 +40,7 @@ const NAV_GROUPS = [
   {
     label: 'Ticketing & Sales',
     items: [
+      { to: '/admin/register', label: 'Register Participant', icon: UserPlus },
       { to: '/admin/bookings', label: 'Bookings', icon: FileText },
       { to: '/admin/attendees', label: 'Attendees', icon: Users },
       { to: '/admin/tickets', label: 'Tickets', icon: Ticket },

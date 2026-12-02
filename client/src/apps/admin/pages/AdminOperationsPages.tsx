@@ -1,12 +1,18 @@
 import React, { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
-import { Eye, RefreshCw, RotateCcw, Search, ShieldBan, Trash2 } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { CheckCircle2, Eye, RefreshCw, RotateCcw, Search, ShieldBan, Trash2, UserPlus } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../../../services/api';
 import { formatCurrency } from '../../../lib/utils';
 import { Button, Card, Input, Select, StatusBadge } from '../../../components/ui/primitives';
+import {
+  WhatsAppShareControls,
+  WhatsAppShareStatusBadge,
+} from '../../../components/admin/WhatsAppShareControls';
 
 export function AdminBookingsPage() {
+  const queryClient = useQueryClient();
   const [search, setSearch] = useState('');
   const [status, setStatus] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -62,6 +68,22 @@ export function AdminBookingsPage() {
     }
   };
 
+  const confirmBookingPayment = async (bookingId: string, bookingRef: string) => {
+    const note = window.prompt(`Confirm payment received for ${bookingRef}? Optional payment note (cash/UPI/desk):`, 'Cash / Desk confirmed');
+    if (note === null) return;
+    try {
+      await api.post(`/bookings/${bookingId}/confirm-payment`, {
+        ...(note.trim() ? { paymentNote: note.trim() } : {}),
+      });
+      toast.success(`Payment confirmed and ticket issued for ${bookingRef}`);
+      refetchDetail();
+      refetch();
+      queryClient.invalidateQueries({ queryKey: ['admin-whatsapp-share'] });
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Payment confirmation failed');
+    }
+  };
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -80,9 +102,16 @@ export function AdminBookingsPage() {
             <option value="REFUNDED">REFUNDED</option>
           </Select>
         </div>
-        <Button variant="outline" size="sm" onClick={() => refetch()} className="self-start sm:self-auto">
-          <RefreshCw className="h-3.5 w-3.5" /> Refresh
-        </Button>
+        <div className="flex flex-wrap gap-2 self-start sm:self-auto">
+          <Link to="/admin/register">
+            <Button size="sm">
+              <UserPlus className="h-3.5 w-3.5" /> Register Participant
+            </Button>
+          </Link>
+          <Button variant="outline" size="sm" onClick={() => refetch()}>
+            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+          </Button>
+        </div>
       </div>
 
       <Card className="overflow-x-auto">
@@ -114,6 +143,14 @@ export function AdminBookingsPage() {
                   <td className="px-4 py-3"><StatusBadge status={String(b.ticketGenerationStatus)} /></td>
                   <td className="px-4 py-3">
                     <div className="flex flex-wrap gap-1.5">
+                      {['PENDING_PAYMENT', 'RESERVED', 'FAILED'].includes(String(b.status)) && (
+                        <Button
+                          size="sm"
+                          onClick={() => confirmBookingPayment(String(b._id), String(b.bookingReference))}
+                        >
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Confirm Paid
+                        </Button>
+                      )}
                       <Button size="sm" variant="outline" onClick={() => setSelectedId(String(b._id))}>
                         <Eye className="h-3.5 w-3.5" /> Inspect
                       </Button>
@@ -149,6 +186,14 @@ export function AdminBookingsPage() {
               </p>
             </div>
             <div className="flex flex-wrap gap-2">
+              {['PENDING_PAYMENT', 'RESERVED', 'FAILED'].includes(String(detail.booking.status)) && (
+                <Button
+                  size="sm"
+                  onClick={() => confirmBookingPayment(String(detail.booking._id), String(detail.booking.bookingReference))}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" /> Confirm Payment (Mark Paid)
+                </Button>
+              )}
               {detail.booking.status === 'PAID' && (
                 <>
                   <Button size="sm" variant="outline" onClick={() => recoverTickets(detail.booking._id)}>
@@ -175,6 +220,37 @@ export function AdminBookingsPage() {
               <Button size="sm" variant="ghost" onClick={() => setSelectedId(null)}>Close</Button>
             </div>
           </div>
+
+          {detail.booking.status === 'PAID' && (() => {
+            const activeTicket = (detail.tickets as Array<Record<string, unknown>>).find((t) =>
+              ['ISSUED', 'CHECKED_IN', 'CHECKED_OUT'].includes(String(t.status)),
+            );
+            if (!activeTicket) return null;
+            return (
+              <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold uppercase tracking-wider text-emerald-900">
+                    WhatsApp Ticket Share
+                  </span>
+                  <WhatsAppShareStatusBadge status={detail.booking.whatsappShareStatus} />
+                </div>
+                <WhatsAppShareControls
+                  bookingId={String(detail.booking._id)}
+                  participantName={String(detail.booking.primaryContact.fullName || '')}
+                  mobile={String(detail.booking.primaryContact.mobile || '')}
+                  bookingReference={String(detail.booking.bookingReference)}
+                  ticketId={String(activeTicket.ticketId || '')}
+                  secureReference={String(activeTicket.secureReference || '')}
+                  groupSize={Number(activeTicket.groupSize || detail.booking.totalTickets || 1)}
+                  whatsappShareStatus={detail.booking.whatsappShareStatus}
+                  onStatusUpdated={() => {
+                    refetchDetail();
+                    refetch();
+                  }}
+                />
+              </div>
+            );
+          })()}
 
           <div className="grid gap-4 md:grid-cols-2">
             <div>

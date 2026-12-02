@@ -213,7 +213,11 @@ export function EventLandingPage() {
 
             {/* Clean Primary & Secondary CTA */}
             <div className="mt-7 flex flex-col items-stretch justify-center gap-3 sm:flex-row sm:items-center lg:justify-start">
-              {event?.operations?.salesOpen !== false ? (
+              {event?.operations?.registrationOpen === false ? (
+                <span className="rounded-2xl border border-red-400/50 bg-red-500/20 px-6 py-3 text-center text-sm font-semibold text-red-100">
+                  Admin suspended registrations
+                </span>
+              ) : event?.operations?.salesOpen !== false ? (
                 <a
                   href="#reserve-passes"
                   className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-amber-500 via-yellow-400 to-amber-500 px-7 py-3.5 text-sm font-extrabold text-slate-950 shadow-lg shadow-amber-500/25 transition hover:brightness-105 sm:text-base"
@@ -633,6 +637,12 @@ export function EventLandingPage() {
             </p>
           </div>
 
+          {event?.operations?.registrationOpen === false && (
+            <div className="mx-auto mt-6 max-w-3xl rounded-2xl border-2 border-red-300 bg-red-50 px-5 py-4 text-center text-sm font-bold text-red-800 shadow-sm">
+              Admin suspended registrations. Online ticket registration is currently closed. Please contact the organizer desk for assistance.
+            </div>
+          )}
+
           <div className="mt-8 grid items-start gap-8 lg:grid-cols-12">
             {/* Simple Pass Cards First on Mobile (order-1), Side-by-Side on Desktop */}
             <div className="space-y-4 lg:order-2 lg:col-span-7">
@@ -712,7 +722,12 @@ export function EventLandingPage() {
                         <button
                           type="button"
                           aria-label={`Increase ${String(tt.name)}`}
-                          disabled={available <= 0 || qty >= maxAllowed}
+                          disabled={
+                            available <= 0 ||
+                            qty >= maxAllowed ||
+                            event?.operations?.registrationOpen === false ||
+                            event?.operations?.salesOpen === false
+                          }
                           onClick={() => adjustQuickQty(id, 1, maxAllowed)}
                           className={`flex h-11 w-11 items-center justify-center rounded-xl border transition disabled:opacity-35 ${
                             isPremium
@@ -732,9 +747,11 @@ export function EventLandingPage() {
               <div className="flex flex-col justify-between gap-4 rounded-3xl border-2 border-amber-500/40 bg-[#060f2b] p-5 text-white shadow-lg sm:flex-row sm:items-center sm:p-6">
                 <div>
                   <div className="text-xs font-bold uppercase tracking-wider text-amber-300">
-                    {quickTotalCount > 0
-                      ? `${quickTotalCount} Pass${quickTotalCount > 1 ? 'es' : ''} Selected`
-                      : 'Tap + above to select passes'}
+                    {event?.operations?.registrationOpen === false
+                      ? 'Admin suspended registrations'
+                      : quickTotalCount > 0
+                        ? `${quickTotalCount} Pass${quickTotalCount > 1 ? 'es' : ''} Selected`
+                        : 'Tap + above to select passes'}
                   </div>
                   <div className="mt-0.5 text-2xl font-black">
                     {quickTotalCount > 0 ? formatCurrency(quickSubtotal) : `From ${formatCurrency(lowestPrice)}`}
@@ -746,16 +763,22 @@ export function EventLandingPage() {
 
                 <button
                   type="button"
-                  disabled={reserving}
+                  disabled={
+                    reserving ||
+                    event?.operations?.registrationOpen === false ||
+                    event?.operations?.salesOpen === false
+                  }
                   onClick={handleInstantReserve}
                   className="inline-flex min-h-[48px] items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-amber-400 to-yellow-300 px-6 py-3 text-sm font-extrabold text-slate-950 shadow-md hover:brightness-105 disabled:opacity-50"
                 >
                   <Ticket className="h-4 w-4" />
-                  {reserving
-                    ? 'Holding Seats...'
-                    : quickTotalCount > 0
-                      ? 'Continue to Details'
-                      : 'Go to Ticket Page'}
+                  {event?.operations?.registrationOpen === false
+                    ? 'Registrations Suspended'
+                    : reserving
+                      ? 'Holding Seats...'
+                      : quickTotalCount > 0
+                        ? 'Continue to Details'
+                        : 'Go to Ticket Page'}
                   <ArrowRight className="h-4 w-4" />
                 </button>
               </div>

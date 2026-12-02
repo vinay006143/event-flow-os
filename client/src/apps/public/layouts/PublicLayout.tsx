@@ -57,6 +57,11 @@ export function PublicLayout() {
           {event.operations.emergencyBanner}
         </div>
       )}
+      {event?.operations?.registrationOpen === false && (
+        <div className="bg-red-700 px-4 py-2.5 text-center text-xs font-extrabold tracking-wide text-white sm:text-sm">
+          Admin suspended registrations. Online ticket registrations are currently paused.
+        </div>
+      )}
 
       {/* CREATIVE STICKY DEVOTIONAL NAVBAR */}
       <header

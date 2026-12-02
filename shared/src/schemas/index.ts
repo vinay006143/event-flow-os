@@ -85,6 +85,38 @@ export const createBookingSchema = z.object({
 });
 export type CreateBookingInput = z.infer<typeof createBookingSchema>;
 
+export const adminCreateBookingSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        ticketTypeId: z.string().min(1),
+        quantity: z.number().int().min(1).max(50),
+      }),
+    )
+    .min(1),
+  primaryContact: z.object({
+    fullName: z.string().trim().min(2, 'Full name must be at least 2 characters').max(120),
+    mobile: mobileFieldSchema,
+    email: z.string().trim().email('Enter a valid email address').optional().or(z.literal('')),
+  }),
+  paymentStatus: z.enum(['PAID', 'PENDING_PAYMENT']),
+  paymentNote: z.string().trim().max(300).optional(),
+  promoCode: z
+    .string()
+    .trim()
+    .max(50)
+    .optional()
+    .nullable()
+    .transform((v) => (v && v.length > 0 ? v : undefined)),
+  whatsappOptIn: z.boolean().default(true),
+});
+export type AdminCreateBookingInput = z.infer<typeof adminCreateBookingSchema>;
+
+export const adminConfirmPaymentSchema = z.object({
+  paymentNote: z.string().trim().max(300).optional(),
+});
+export type AdminConfirmPaymentInput = z.infer<typeof adminConfirmPaymentSchema>;
+
 export const loginSchema = z.object({
   email: z.string().trim().email(),
   password: z.string().min(6).max(128),

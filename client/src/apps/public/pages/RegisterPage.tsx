@@ -6,6 +6,7 @@ import { api } from '../../../services/api';
 import { formatCurrency } from '../../../lib/utils';
 import { Button, Card, Input } from '../../../components/ui/primitives';
 import { BookingStepper } from '../components/BookingStepper';
+import { usePublicEvent } from '../layouts/PublicLayout';
 
 interface ReservationItem {
   ticketTypeId: string;
@@ -33,6 +34,7 @@ function normalizeMobileInput(raw: string): string {
 
 export function RegisterPage() {
   const navigate = useNavigate();
+  const { data: event } = usePublicEvent();
   const [reservation, setReservation] = useState<ReservationData | null>(() => {
     try {
       const raw = sessionStorage.getItem('efo_active_reservation');
@@ -139,6 +141,28 @@ export function RegisterPage() {
       setSubmitting(false);
     }
   };
+
+  if (event?.operations?.registrationOpen === false) {
+    return (
+      <div className="mx-auto max-w-3xl px-4 py-16 text-center">
+        <Card className="border-red-300 bg-red-50/70 p-8">
+          <h2 className="text-xl font-bold text-red-900">Admin suspended registrations</h2>
+          <p className="mt-2 text-sm text-red-800">
+            Online participant registrations are currently suspended by the event administrator.
+            Please check back later or contact the organizer desk.
+          </p>
+          <div className="mt-5 flex justify-center gap-3">
+            <Link
+              to="/"
+              className="inline-block rounded-xl bg-stone-900 px-5 py-2.5 text-sm font-semibold text-white"
+            >
+              Back to Event Home
+            </Link>
+          </div>
+        </Card>
+      </div>
+    );
+  }
 
   if (!reservation || reservationExpired) {
     return (

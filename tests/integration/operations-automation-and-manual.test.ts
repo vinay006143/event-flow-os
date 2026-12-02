@@ -798,4 +798,109 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
     expect(await TicketModel.findOne({ bookingId: bookingId1 })).toBeNull();
     expect((await TicketTypeModel.findById(regularTypeId).lean())?.soldQuantity).toBe(initialSold);
   });
+
+  it('Admin Manual Registration (Paid & Pending->Confirmed) & Suspend Public Registrations workflow', async () => {
+    const beforeType = await TicketTypeModel.findById(regularTypeId).lean();
+    const initialSold = beforeType?.soldQuantity ?? 0;
+
+    // 1. Admin suspends public registrations
+    const suspendRes = await request(app)
+      .post('/api/v1/system/emergency')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'SUSPEND_REGISTRATION', confirm: true });
+    expect(suspendRes.status).toBe(200);
+    expect(suspendRes.body.data.registrationOpen).toBe(false);
+
+    // Public event endpoint exposes registrationOpen: false
+    const pubEvent = await request(app).get('/api/v1/event/public');
+    expect(pubEvent.status).toBe(200);
+    expect(pubEvent.body.data.operations.registrationOpen).toBe(false);
+
+    // Public reservation is blocked with REGISTRATION_SUSPENDED
+    const blockedResv = await request(app).post('/api/v1/reservations').send({
+      items: [{ ticketTypeId: regularTypeId, quantity: 1 }],
+    });
+    expect(blockedResv.status).toBe(400);
+    expect(blockedResv.body.error.code).toBe('REGISTRATION_SUSPENDED');
+
+    // 2. While public registrations are suspended, Admin CAN register a Paid participant directly
+    const adminPaidRes = await request(app)
+      .post('/api/v1/bookings/admin')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        items: [{ ticketTypeId: regularTypeId, quantity: 2 }],
+        primaryContact: {
+          fullName: 'Admin Paid Guest',
+          mobile: '9876500111',
+        },
+        paymentStatus: 'PAID',
+        paymentNote: 'Cash at temple office',
+      });
+    expect(adminPaidRes.status).toBe(201);
+    expect(adminPaidRes.body.data.booking.status).toBe('PAID');
+    expect(adminPaidRes.body.data.ticket?.ticketId).toBeTruthy();
+    expect(adminPaidRes.body.data.ticket?.secureReference).toBeTruthy();
+    expect(adminPaidRes.body.data.payment?.provider).toBe('ADMIN_MANUAL');
+    expect(adminPaidRes.body.data.payment?.status).toBe('COMPLETED');
+
+    const afterPaidType = await TicketTypeModel.findById(regularTypeId).lean();
+    expect(afterPaidType?.soldQuantity).toBe(initialSold + 2);
+
+    // 3. Admin registers a Pending (Not Paid) participant -> no ticket issued yet
+    const adminPendingRes = await request(app)
+      .post('/api/v1/bookings/admin')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        items: [{ ticketTypeId: regularTypeId, quantity: 1 }],
+        primaryContact: {
+          fullName: 'Admin Pending Guest',
+          mobile: '9876500222',
+        },
+        paymentStatus: 'PENDING_PAYMENT',
+        paymentNote: 'Will pay by UPI later',
+      });
+    expect(adminPendingRes.status).toBe(201);
+    expect(adminPendingRes.body.data.booking.status).toBe('PENDING_PAYMENT');
+    expect(adminPendingRes.body.data.ticket).toBeNull();
+    expect(adminPendingRes.body.data.payment?.status).toBe('PENDING');
+
+    // Sold quantity remains unchanged while pending
+    const duringPendingType = await TicketTypeModel.findById(regularTypeId).lean();
+    expect(duringPendingType?.soldQuantity).toBe(initialSold + 2);
+
+    // 4. Admin confirms payment -> transitions to PAID, issues QR pass, increments soldQuantity
+    const pendingBookingId = String(adminPendingRes.body.data.booking._id);
+    const confirmRes = await request(app)
+      .post(`/api/v1/bookings/${pendingBookingId}/confirm-payment`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ paymentNote: 'UPI received #9988' });
+    expect(confirmRes.status).toBe(200);
+    expect(confirmRes.body.data.booking.status).toBe('PAID');
+    expect(confirmRes.body.data.ticket?.ticketId).toBeTruthy();
+    expect(confirmRes.body.data.payment?.status).toBe('COMPLETED');
+
+    const afterConfirmType = await TicketTypeModel.findById(regularTypeId).lean();
+    expect(afterConfirmType?.soldQuantity).toBe(initialSold + 3);
+
+    // Admin can mark WhatsApp ticket sent on the confirmed registration
+    const waMark = await request(app)
+      .patch(`/api/v1/bookings/${pendingBookingId}/whatsapp-status`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ sent: true });
+    expect(waMark.status).toBe(200);
+    expect(waMark.body.data.whatsappShareStatus).toBe('SENT');
+
+    // 5. Resume public registrations -> public flow works again
+    const resumeRes = await request(app)
+      .post('/api/v1/system/emergency')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ action: 'RESUME_REGISTRATION', confirm: true });
+    expect(resumeRes.status).toBe(200);
+    expect(resumeRes.body.data.registrationOpen).toBe(true);
+
+    const resumedResv = await request(app).post('/api/v1/reservations').send({
+      items: [{ ticketTypeId: regularTypeId, quantity: 1 }],
+    });
+    expect(resumedResv.status).toBe(201);
+  });
 });
