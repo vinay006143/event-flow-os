@@ -31,7 +31,6 @@ Using `vercel.json`'s `/api/:path*` rewrite keeps browser API requests on the sa
    - `MONGODB_DB_NAME=eventflow_os`
    - `STORAGE_PROVIDER_MODE=mongodb`
    - `JWT_ACCESS_SECRET=<random 48+ char string>`
-   - `JWT_REFRESH_SECRET=<random 48+ char string>`
    - `QR_SIGNING_SECRET=<random 48+ char string>`
    - `FRONTEND_URL=https://<your-project>.vercel.app`
    - `CORS_ORIGINS=https://<your-project>.vercel.app`
@@ -39,7 +38,7 @@ Using `vercel.json`'s `/api/:path*` rewrite keeps browser API requests on the sa
    - `ADMIN_PASSWORD=<strong admin password>`
    - `STAFF_EMAIL=staff@eventflowos.in`
    - `STAFF_PASSWORD=<strong staff password>`
-   - *(Optional live payments/email)*: `PAYMENT_PROVIDER_MODE`, `PHONEPE_*`, `EMAIL_PROVIDER_MODE=smtp`, `SMTP_*`, `EMAIL_FROM` (WhatsApp ticket sharing works manually from the Admin Dashboard via `wa.me` links with zero external API keys)
+   - *(Optional live payments)*: `PAYMENT_PROVIDER_MODE`, `PHONEPE_*` (WhatsApp ticket sharing works manually from Admin **WhatsApp Tickets** via `wa.me` links with zero external API keys)
 5. Deploy and verify `https://<your-render-service>.onrender.com/api/v1/system/health` returns `200 OK`.
 
 ---

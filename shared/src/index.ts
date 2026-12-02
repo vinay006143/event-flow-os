@@ -1,5 +1,6 @@
 export * from './constants/index.js';
 export * from './schemas/index.js';
+export * from './utils/whatsapp.js';
 
 export interface ApiSuccessResponse<T = unknown> {
   success: true;

@@ -7,7 +7,6 @@ import type { Express } from 'express';
 process.env.NODE_ENV = 'test';
 process.env.USE_IN_MEMORY_MONGO = 'true';
 process.env.PAYMENT_PROVIDER_MODE = 'development';
-process.env.EMAIL_PROVIDER_MODE = 'development';
 process.env.STORAGE_PROVIDER_MODE = 'local';
 process.env.LOCAL_STORAGE_PATH = './tmp-test-storage-ops';
 
@@ -696,6 +695,13 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
     expect(pngRes.headers['content-type']).toContain('image/png');
     expect(Buffer.from(pngRes.body).length).toBeGreaterThan(1000);
 
+    // Search by formatted registered mobile number (+91 ...)
+    const mobileSearchRes = await request(app)
+      .get(`/api/v1/notifications/manual-shares?search=${encodeURIComponent('+91 98765 00001')}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(mobileSearchRes.status).toBe(200);
+    expect(mobileSearchRes.body.data.items.some((x: { bookingReference: string }) => x.bookingReference === bookingRef)).toBe(true);
+
     // Admin bookings / attendees / tickets / manual-shares show NOT_SENT + wa.me payload
     const manualRes = await request(app)
       .get(`/api/v1/notifications/manual-shares?search=${encodeURIComponent(bookingRef)}`)
@@ -705,11 +711,16 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
     expect(shareItem).toBeTruthy();
     expect(shareItem.whatsappShareStatus).toBe('NOT_SENT');
     expect(shareItem.waMeUrl).toMatch(/^https:\/\/wa\.me\/919876500001\?text=/);
+    expect(shareItem.imageUrl).toBeUndefined();
+    expect(shareItem.ticket?.imageStorageKey).toBeUndefined();
+    expect(shareItem.ticket?.pdfStorageKey).toBeUndefined();
+    expect(shareItem.ticketLink).toContain(`/ticket/${ticket!.secureReference}`);
     const decodedText = decodeURIComponent(shareItem.waMeUrl.split('?text=')[1] || '');
     expect(decodedText).toContain(ticket!.ticketId);
     expect(decodedText).toContain(bookingRef);
     expect(decodedText).toContain(`/ticket/${ticket!.secureReference}`);
-    expect(decodedText).toContain(`/api/v1/tickets/pass/${ticket!.secureReference}/download?format=png`);
+    expect(decodedText).not.toContain('Ticket Image URL');
+    expect(decodedText).not.toContain('format=png');
 
     // Admin marks booking as SENT via WhatsApp
     const markSent = await request(app)
@@ -736,5 +747,55 @@ describe('Comprehensive Operations: Automated & Manual Workflows', () => {
       .send({ sent: false });
     expect(resetNotSent.status).toBe(200);
     expect(resetNotSent.body.data.whatsappShareStatus).toBe('NOT_SENT');
+  });
+
+  it('Admin Delete Actions: deletes individual attendee (updating group size & inventory) and cascades booking deletion cleanly', async () => {
+    const beforeType = await TicketTypeModel.findById(regularTypeId).lean();
+    const initialSold = beforeType?.soldQuantity ?? 0;
+
+    // 1. Create a 2-ticket booking -> pay -> delete 1 attendee -> delete remaining booking
+    const resv1 = await request(app).post('/api/v1/reservations').send({
+      items: [{ ticketTypeId: regularTypeId, quantity: 2 }],
+    });
+    expect(resv1.status).toBe(201);
+
+    const book1 = await request(app).post('/api/v1/bookings').send({
+      reservationId: resv1.body.data._id,
+      primaryContact: { fullName: 'Delete Group Lead', mobile: '9876544401' },
+      acceptedTerms: true,
+    });
+    expect(book1.status).toBe(201);
+    const bookingId1 = String(book1.body.data.booking._id);
+    const attendees1 = book1.body.data.attendees as Array<{ _id: string }>;
+    expect(attendees1).toHaveLength(2);
+
+    const pay1 = await request(app).post('/api/v1/payments/initiate').send({ bookingId: bookingId1 });
+    await request(app).post(`/api/v1/payments/dev-simulate/${pay1.body.data.merchantTransactionId}`).send({
+      outcome: 'COMPLETED',
+    });
+
+    const afterPayType = await TicketTypeModel.findById(regularTypeId).lean();
+    expect(afterPayType?.soldQuantity).toBe(initialSold + 2);
+
+    // Delete 1 attendee from group booking -> groupSize becomes 1, soldQuantity drops by 1
+    const delAtt = await request(app)
+      .delete(`/api/v1/attendees/${attendees1[1]._id}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(delAtt.status).toBe(200);
+    expect(delAtt.body.data.deletedBooking).toBe(false);
+
+    const updatedTicket = await TicketModel.findOne({ bookingId: bookingId1 }).lean();
+    expect(updatedTicket?.groupSize).toBe(1);
+    expect(updatedTicket?.members).toHaveLength(1);
+    expect((await TicketTypeModel.findById(regularTypeId).lean())?.soldQuantity).toBe(initialSold + 1);
+
+    // Delete the entire remaining booking -> deletes booking, remaining attendee, ticket, and restores soldQuantity
+    const delBooking = await request(app)
+      .delete(`/api/v1/bookings/${bookingId1}`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(delBooking.status).toBe(200);
+    expect(await BookingModel.findById(bookingId1)).toBeNull();
+    expect(await TicketModel.findOne({ bookingId: bookingId1 })).toBeNull();
+    expect((await TicketTypeModel.findById(regularTypeId).lean())?.soldQuantity).toBe(initialSold);
   });
 });

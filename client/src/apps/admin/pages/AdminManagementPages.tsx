@@ -1112,19 +1112,22 @@ export function AdminPromoCodesPage() {
 export function AdminNotificationsPage() {
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<'' | 'SENT' | 'NOT_SENT'>('');
+  const [page, setPage] = useState(1);
 
   const { data: shareQueue, refetch } = useQuery({
-    queryKey: ['admin-manual-shares', search, statusFilter],
+    queryKey: ['admin-manual-shares', search, statusFilter, page],
     queryFn: async () =>
       (
         await api.get(
-          `/notifications/manual-shares?search=${encodeURIComponent(search)}&status=${encodeURIComponent(statusFilter)}`,
+          `/notifications/manual-shares?search=${encodeURIComponent(search)}&status=${encodeURIComponent(statusFilter)}&page=${page}&limit=25`,
         )
       ).data,
   });
 
   const summary = shareQueue?.data?.summary ?? { totalPaid: 0, sentCount: 0, notSentCount: 0 };
   const rows = (shareQueue?.data?.items || []) as Array<Record<string, unknown>>;
+  const meta = (shareQueue?.meta as { page?: number; totalPages?: number; total?: number }) ?? {};
+  const totalPages = Math.max(1, Number(meta.totalPages || 1));
 
   const filters: Array<{ label: string; value: '' | 'SENT' | 'NOT_SENT'; count: number }> = [
     { label: 'All', value: '', count: Number(summary.totalPaid || 0) },
@@ -1142,7 +1145,10 @@ export function AdminNotificationsPage() {
               <button
                 key={f.label}
                 type="button"
-                onClick={() => setStatusFilter(f.value)}
+                onClick={() => {
+                  setStatusFilter(f.value);
+                  setPage(1);
+                }}
                 className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                   active
                     ? 'bg-stone-900 text-white'
@@ -1158,7 +1164,10 @@ export function AdminNotificationsPage() {
         <Input
           placeholder="Search name, mobile, registration ID..."
           value={search}
-          onChange={(e) => setSearch(e.target.value)}
+          onChange={(e) => {
+            setSearch(e.target.value);
+            setPage(1);
+          }}
           className="sm:max-w-xs"
         />
       </div>
@@ -1187,18 +1196,20 @@ export function AdminNotificationsPage() {
                 rows.map((item) => {
                   const primaryContact = (item.primaryContact as Record<string, unknown>) || {};
                   const ticket = item.ticket as Record<string, unknown> | null;
+                  const participantName = String(item.registeredName || primaryContact.fullName || '');
+                  const participantMobile = String(item.registeredMobile || primaryContact.mobile || '');
                   const registrationId = ticket ? String(ticket.ticketId) : String(item.bookingReference);
 
                   return (
                     <tr key={String(item._id)} className="hover:bg-stone-50/70">
                       <td className="px-4 py-3 font-medium text-stone-900">
-                        {String(primaryContact.fullName || '')}
+                        {participantName}
                       </td>
                       <td className="px-4 py-3 font-mono text-xs font-semibold text-stone-800">
                         {registrationId}
                       </td>
                       <td className="px-4 py-3 text-xs text-stone-700">
-                        {String(primaryContact.mobile || '—')}
+                        {participantMobile || '—'}
                       </td>
                       <td className="px-4 py-3">
                         <WhatsAppShareStatusBadge
@@ -1209,14 +1220,13 @@ export function AdminNotificationsPage() {
                       <td className="px-4 py-3">
                         <WhatsAppShareControls
                           bookingId={String(item._id)}
-                          participantName={String(primaryContact.fullName || '')}
-                          mobile={String(primaryContact.mobile || '')}
+                          participantName={participantName}
+                          mobile={participantMobile}
                           bookingReference={String(item.bookingReference)}
                           ticketId={ticket ? String(ticket.ticketId) : null}
                           secureReference={ticket ? String(ticket.secureReference) : null}
                           groupSize={Number(item.totalTickets || 1)}
                           whatsappShareStatus={String(item.whatsappShareStatus || 'NOT_SENT')}
-                          customMessage={item.shareMessage ? String(item.shareMessage) : null}
                           onStatusUpdated={() => refetch()}
                         />
                       </td>
@@ -1238,6 +1248,8 @@ export function AdminNotificationsPage() {
             rows.map((item) => {
               const primaryContact = (item.primaryContact as Record<string, unknown>) || {};
               const ticket = item.ticket as Record<string, unknown> | null;
+              const participantName = String(item.registeredName || primaryContact.fullName || '');
+              const participantMobile = String(item.registeredMobile || primaryContact.mobile || '');
               const registrationId = ticket ? String(ticket.ticketId) : String(item.bookingReference);
 
               return (
@@ -1245,9 +1257,9 @@ export function AdminNotificationsPage() {
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
                       <div className="font-semibold text-stone-900 truncate">
-                        {String(primaryContact.fullName || '')}
+                        {participantName}
                       </div>
-                      <div className="text-xs text-stone-600">{String(primaryContact.mobile || '—')}</div>
+                      <div className="text-xs text-stone-600">{participantMobile || '—'}</div>
                       <div className="mt-0.5 font-mono text-xs text-stone-500">{registrationId}</div>
                     </div>
                     <div className="text-right shrink-0">
@@ -1259,14 +1271,13 @@ export function AdminNotificationsPage() {
                   </div>
                   <WhatsAppShareControls
                     bookingId={String(item._id)}
-                    participantName={String(primaryContact.fullName || '')}
-                    mobile={String(primaryContact.mobile || '')}
+                    participantName={participantName}
+                    mobile={participantMobile}
                     bookingReference={String(item.bookingReference)}
                     ticketId={ticket ? String(ticket.ticketId) : null}
                     secureReference={ticket ? String(ticket.secureReference) : null}
                     groupSize={Number(item.totalTickets || 1)}
                     whatsappShareStatus={String(item.whatsappShareStatus || 'NOT_SENT')}
-                    customMessage={item.shareMessage ? String(item.shareMessage) : null}
                     onStatusUpdated={() => refetch()}
                   />
                 </div>
@@ -1275,6 +1286,28 @@ export function AdminNotificationsPage() {
           )}
         </div>
       </Card>
+
+      {totalPages > 1 && (
+        <div className="flex items-center justify-between text-xs text-stone-600">
+          <span>
+            Page {page} of {totalPages} ({Number(meta.total || rows.length)} registrations)
+          </span>
+          <div className="flex gap-2">
+            <Button type="button" size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>
+              Previous
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={page >= totalPages}
+              onClick={() => setPage((p) => p + 1)}
+            >
+              Next
+            </Button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

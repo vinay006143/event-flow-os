@@ -11,7 +11,7 @@ import { AttendeeModel } from '../attendees/attendee.model.js';
 import { TicketModel } from '../tickets/ticket.model.js';
 import { PaymentModel } from '../payments/payment.model.js';
 import { NotificationLogModel } from '../notifications/notification.model.js';
-import { createBookingFromReservation } from './booking.service.js';
+import { createBookingFromReservation, deleteBookingCascade } from './booking.service.js';
 import { updateManualWhatsAppShareStatus } from '../notifications/notification.service.js';
 import { recordAudit } from '../audit/audit.service.js';
 
@@ -72,7 +72,7 @@ router.get('/', authenticate, requireRole('admin'), async (req, res, next) => {
       filter.whatsappShareStatus = { $ne: 'SENT' };
     }
     if (req.query.search) {
-      const q = String(req.query.search).trim();
+      const q = String(req.query.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       const matchingTickets = await TicketModel.find({ ticketId: new RegExp(q, 'i') })
         .select('bookingId')
         .lean();
@@ -96,6 +96,7 @@ router.get('/', authenticate, requireRole('admin'), async (req, res, next) => {
       bookingId: { $in: itemIds },
       status: { $ne: 'REISSUED' },
     })
+      .select('ticketId secureReference bookingId status attendeeName ticketTypeName groupSize')
       .sort({ createdAt: -1 })
       .lean();
     const ticketByBooking = new Map<string, (typeof tickets)[number]>();
@@ -173,6 +174,19 @@ router.get('/:id', authenticate, requireRole('admin'), async (req, res, next) =>
     ]);
 
     sendSuccess(res, { booking, attendees, tickets, payments, notifications });
+  } catch (err) {
+    next(err);
+  }
+});
+
+router.delete('/:id', authenticate, requireRole('admin'), async (req, res, next) => {
+  try {
+    const result = await deleteBookingCascade(
+      String(req.params.id),
+      { id: req.user!.id, email: req.user!.email },
+      req,
+    );
+    sendSuccess(res, result, { message: `Deleted booking ${result.bookingReference}` });
   } catch (err) {
     next(err);
   }

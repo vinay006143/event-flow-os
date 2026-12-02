@@ -42,7 +42,6 @@ router.get('/status', authenticate, requireRole('admin'), async (_req, res, next
             modes: {
                 payment: env.PAYMENT_PROVIDER_MODE,
                 whatsapp: 'manual',
-                email: env.EMAIL_PROVIDER_MODE,
                 storage: env.STORAGE_PROVIDER_MODE,
                 queue: 'disabled',
             },

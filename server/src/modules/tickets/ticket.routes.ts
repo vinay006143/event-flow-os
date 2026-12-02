@@ -179,7 +179,7 @@ router.get('/', authenticate, requireRole('admin'), async (req, res, next) => {
     const filter: Record<string, unknown> = {};
     if (req.query.status) filter.status = String(req.query.status);
     if (req.query.search) {
-      const q = String(req.query.search).trim();
+      const q = String(req.query.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       filter.$or = [
         { ticketId: new RegExp(q, 'i') },
         { bookingReference: new RegExp(q, 'i') },
@@ -189,7 +189,12 @@ router.get('/', authenticate, requireRole('admin'), async (req, res, next) => {
     }
 
     const [items, total] = await Promise.all([
-      TicketModel.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+      TicketModel.find(filter)
+        .select('-imageStorageKey -pdfStorageKey')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit)
+        .lean(),
       TicketModel.countDocuments(filter),
     ]);
 

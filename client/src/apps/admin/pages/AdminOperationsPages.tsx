@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Eye, RefreshCw, RotateCcw, Search, ShieldBan } from 'lucide-react';
+import { Eye, RefreshCw, RotateCcw, Search, ShieldBan, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { api } from '../../../services/api';
 import { formatCurrency } from '../../../lib/utils';
@@ -44,6 +44,21 @@ export function AdminBookingsPage() {
       refetch();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Refund failed');
+    }
+  };
+
+  const deleteBooking = async (bookingId: string, bookingRef: string, contactName?: string) => {
+    const confirmed = window.confirm(
+      `Are you sure you want to delete booking ${bookingRef}${contactName ? ` (${contactName})` : ''}? This will permanently delete the booking, attendees, and tickets.`,
+    );
+    if (!confirmed) return;
+    try {
+      await api.delete(`/bookings/${bookingId}`);
+      toast.success(`Deleted booking ${bookingRef}`);
+      if (selectedId === bookingId) setSelectedId(null);
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Delete failed');
     }
   };
 
@@ -98,9 +113,24 @@ export function AdminBookingsPage() {
                   <td className="px-4 py-3"><StatusBadge status={String(b.status)} /></td>
                   <td className="px-4 py-3"><StatusBadge status={String(b.ticketGenerationStatus)} /></td>
                   <td className="px-4 py-3">
-                    <Button size="sm" variant="outline" onClick={() => setSelectedId(String(b._id))}>
-                      <Eye className="h-3.5 w-3.5" /> Inspect
-                    </Button>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Button size="sm" variant="outline" onClick={() => setSelectedId(String(b._id))}>
+                        <Eye className="h-3.5 w-3.5" /> Inspect
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() =>
+                          deleteBooking(
+                            String(b._id),
+                            String(b.bookingReference),
+                            String(primaryContact.fullName || ''),
+                          )
+                        }
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Delete
+                      </Button>
+                    </div>
                   </td>
                 </tr>
               );
@@ -129,6 +159,19 @@ export function AdminBookingsPage() {
                   </Button>
                 </>
               )}
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() =>
+                  deleteBooking(
+                    String(detail.booking._id),
+                    String(detail.booking.bookingReference),
+                    String(detail.booking.primaryContact?.fullName || ''),
+                  )
+                }
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Delete Booking
+              </Button>
               <Button size="sm" variant="ghost" onClick={() => setSelectedId(null)}>Close</Button>
             </div>
           </div>
@@ -213,6 +256,21 @@ export function AdminAttendeesPage() {
     }
   };
 
+  const deleteAttendee = async (id: string, fullName: string, bookingRef: string) => {
+    const confirmed = window.confirm(
+      `Are you sure you want to delete attendee ${fullName} (${bookingRef})? This action cannot be undone.`,
+    );
+    if (!confirmed) return;
+    try {
+      await api.delete(`/attendees/${id}`);
+      toast.success(`Deleted attendee ${fullName}`);
+      if (editingId === id) setEditingId(null);
+      refetch();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Delete failed');
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex gap-2 max-w-md">
@@ -269,6 +327,19 @@ export function AdminAttendeesPage() {
                           Reissue Pass
                         </Button>
                       )}
+                      <Button
+                        size="sm"
+                        variant="danger"
+                        onClick={() =>
+                          deleteAttendee(
+                            String(a._id),
+                            String(a.fullName || ''),
+                            String(a.bookingReference || ''),
+                          )
+                        }
+                      >
+                        <Trash2 className="h-3.5 w-3.5" /> Delete
+                      </Button>
                     </div>
                   </td>
                 </tr>

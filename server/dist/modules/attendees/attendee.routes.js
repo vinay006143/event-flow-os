@@ -8,6 +8,7 @@ import { AttendeeModel } from './attendee.model.js';
 import { TicketModel } from '../tickets/ticket.model.js';
 import { BookingModel } from '../bookings/booking.model.js';
 import { recordAudit } from '../audit/audit.service.js';
+import { deleteAttendeeCascade } from '../bookings/booking.service.js';
 const router = Router();
 router.get('/', authenticate, requireRole('admin'), async (req, res, next) => {
     try {
@@ -16,7 +17,7 @@ router.get('/', authenticate, requireRole('admin'), async (req, res, next) => {
         if (req.query.status)
             filter.status = String(req.query.status);
         if (req.query.search) {
-            const q = String(req.query.search).trim();
+            const q = String(req.query.search).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
             filter.$or = [
                 { fullName: new RegExp(q, 'i') },
                 { mobile: new RegExp(q, 'i') },
@@ -34,7 +35,9 @@ router.get('/', authenticate, requireRole('admin'), async (req, res, next) => {
             TicketModel.find({
                 attendeeId: { $in: attIds },
                 status: { $ne: 'REISSUED' },
-            }).lean(),
+            })
+                .select('-imageStorageKey -pdfStorageKey')
+                .lean(),
             BookingModel.find({ _id: { $in: bookingIds } })
                 .select('status whatsappShareStatus whatsappSharedAt primaryContact')
                 .lean(),
@@ -85,8 +88,21 @@ router.patch('/:id', authenticate, requireRole('admin'), validateBody(updateAtte
         const attendee = await AttendeeModel.findByIdAndUpdate(req.params.id, req.body, { new: true });
         if (!attendee)
             throw new NotFoundError('Attendee not found');
-        if (req.body.fullName) {
-            await TicketModel.updateMany({ attendeeId: attendee._id, status: { $in: ['ISSUED', 'CHECKED_IN'] } }, { $set: { attendeeName: req.body.fullName } });
+        const ticketUpdates = {};
+        if (req.body.fullName)
+            ticketUpdates.attendeeName = req.body.fullName;
+        if (req.body.mobile)
+            ticketUpdates.attendeeMobile = req.body.mobile;
+        if (Object.keys(ticketUpdates).length > 0) {
+            await TicketModel.updateMany({ attendeeId: attendee._id, status: { $in: ['ISSUED', 'CHECKED_IN'] } }, { $set: ticketUpdates });
+        }
+        if (attendee.attendeeIndex === 1 && (req.body.fullName || req.body.mobile)) {
+            const bookingUpdates = {};
+            if (req.body.fullName)
+                bookingUpdates['primaryContact.fullName'] = req.body.fullName;
+            if (req.body.mobile)
+                bookingUpdates['primaryContact.mobile'] = req.body.mobile;
+            await BookingModel.updateOne({ _id: attendee.bookingId }, { $set: bookingUpdates });
         }
         await recordAudit({
             actorId: req.user.id,
@@ -100,6 +116,15 @@ router.patch('/:id', authenticate, requireRole('admin'), validateBody(updateAtte
             metadata: { updates: req.body },
         });
         sendSuccess(res, attendee, { message: 'Attendee updated' });
+    }
+    catch (err) {
+        next(err);
+    }
+});
+router.delete('/:id', authenticate, requireRole('admin'), async (req, res, next) => {
+    try {
+        const result = await deleteAttendeeCascade(String(req.params.id), { id: req.user.id, email: req.user.email }, req);
+        sendSuccess(res, result, { message: 'Attendee deleted' });
     }
     catch (err) {
         next(err);

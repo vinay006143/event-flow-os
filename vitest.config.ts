@@ -11,7 +11,6 @@ export default defineConfig({
       NODE_ENV: 'test',
       USE_IN_MEMORY_MONGO: 'true',
       PAYMENT_PROVIDER_MODE: 'development',
-      EMAIL_PROVIDER_MODE: 'development',
       STORAGE_PROVIDER_MODE: 'local',
       LOCAL_STORAGE_PATH: './tmp-test-storage',
     },

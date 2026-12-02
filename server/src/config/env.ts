@@ -21,7 +21,6 @@ const envSchema = z.object({
   USE_IN_MEMORY_MONGO: z.string().default('false').transform((v) => v === 'true'),
 
   JWT_ACCESS_SECRET: z.string().min(16).default('dev-access-secret-key-change-in-production-32chars'),
-  JWT_REFRESH_SECRET: z.string().min(16).default('dev-refresh-secret-key-change-in-production-32chars'),
   COOKIE_SECURE: z.string().default('false').transform((v) => v === 'true'),
   QR_SIGNING_SECRET: z.string().min(16).default('dev-qr-signing-secret-key-change-in-prod-32chars'),
   OTP_EXPIRES_MINUTES: z.coerce.number().int().positive().default(10),
@@ -50,14 +49,6 @@ const envSchema = z.object({
   PHONEPE_CALLBACK_URL: z.string().default('http://localhost:4000/api/v1/payments/webhook/phonepe'),
   PHONEPE_REDIRECT_URL: z.string().default('http://localhost:5173/payment/callback'),
 
-  EMAIL_PROVIDER_MODE: z.enum(['development', 'smtp']).default('development'),
-  SMTP_HOST: z.string().default(''),
-  SMTP_PORT: z.coerce.number().int().default(587),
-  SMTP_SECURE: z.string().default('false').transform((v) => v === 'true'),
-  SMTP_USER: z.string().default(''),
-  SMTP_PASS: z.string().default(''),
-  EMAIL_FROM: z.string().default('EventFlow OS <tickets@eventflow.local>'),
-
   STORAGE_PROVIDER_MODE: z.enum(['local', 's3', 'mongodb']).default('local'),
   LOCAL_STORAGE_PATH: z.string().default(path.resolve(process.cwd(), 'storage')),
   S3_ENDPOINT: z.string().default(''),
@@ -72,9 +63,6 @@ const envSchema = z.object({
   DEFAULT_EVENT_SUBTITLE: z.string().default('Nirantaram Sanatanam'),
   DEFAULT_EVENT_DATE: z.string().default('2026-12-05T18:00:00+05:30'),
   DEFAULT_VENUE_NAME: z.string().default('Exhibition Grounds'),
-  DEFAULT_VENUE_ADDRESS: z
-    .string()
-    .default('GAIL Office / A.V. Apparao Road area, Rajahmundry, Andhra Pradesh, India'),
 });
 
 export const env = envSchema.parse(process.env);

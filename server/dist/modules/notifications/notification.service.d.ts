@@ -1,19 +1,8 @@
+import { buildWhatsAppShareUrl, buildWhatsAppTicketMessage, formatWaMeNumber } from '@eventflow/shared';
 import { type IBooking } from '../bookings/booking.model.js';
-/**
- * Formats a participant mobile number into international digit format expected by https://wa.me/<digits>.
- */
-export declare function formatWaMeNumber(raw: string): string;
-export declare function buildManualWhatsAppMessage(params: {
-    participantName: string;
-    bookingReference: string;
-    ticketId?: string | null;
-    groupSize?: number;
-    eventName: string;
-    eventSubtitle?: string;
-    venueName?: string;
-    venueCity?: string;
-}): string;
-export declare function buildWaMeUrl(mobile: string, message: string): string | null;
+export { formatWaMeNumber };
+export declare const buildManualWhatsAppMessage: typeof buildWhatsAppTicketMessage;
+export declare const buildWaMeUrl: typeof buildWhatsAppShareUrl;
 export declare function updateManualWhatsAppShareStatus(params: {
     bookingId: string;
     sent: boolean;

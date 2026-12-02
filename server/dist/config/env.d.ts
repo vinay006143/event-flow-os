@@ -11,7 +11,6 @@ export declare const env: {
     MONGODB_DB_NAME: string;
     USE_IN_MEMORY_MONGO: boolean;
     JWT_ACCESS_SECRET: string;
-    JWT_REFRESH_SECRET: string;
     COOKIE_SECURE: boolean;
     QR_SIGNING_SECRET: string;
     OTP_EXPIRES_MINUTES: number;
@@ -35,13 +34,6 @@ export declare const env: {
     PHONEPE_WEBHOOK_PASSWORD: string;
     PHONEPE_CALLBACK_URL: string;
     PHONEPE_REDIRECT_URL: string;
-    EMAIL_PROVIDER_MODE: "development" | "smtp";
-    SMTP_HOST: string;
-    SMTP_PORT: number;
-    SMTP_SECURE: boolean;
-    SMTP_USER: string;
-    SMTP_PASS: string;
-    EMAIL_FROM: string;
     STORAGE_PROVIDER_MODE: "local" | "s3" | "mongodb";
     LOCAL_STORAGE_PATH: string;
     S3_ENDPOINT: string;
@@ -55,7 +47,6 @@ export declare const env: {
     DEFAULT_EVENT_SUBTITLE: string;
     DEFAULT_EVENT_DATE: string;
     DEFAULT_VENUE_NAME: string;
-    DEFAULT_VENUE_ADDRESS: string;
 };
 export type Env = typeof env;
 //# sourceMappingURL=env.d.ts.map

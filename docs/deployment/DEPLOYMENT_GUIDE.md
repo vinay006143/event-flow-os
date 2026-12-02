@@ -14,10 +14,11 @@
    ```
 2. Set production secrets in `.env`:
    - `NODE_ENV=production`
-   - Strong 64-char random values for `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET`, `QR_SIGNING_SECRET`
+   - Strong 64-char random values for `JWT_ACCESS_SECRET` and `QR_SIGNING_SECRET`
    - `COOKIE_SECURE=true`
-   - Real `ADMIN_EMAIL` & `ADMIN_PASSWORD`
-   - Production PhonePe (`PAYMENT_PROVIDER_MODE=phonepe_prod`), Email (`EMAIL_PROVIDER_MODE=smtp`), and S3 (`STORAGE_PROVIDER_MODE=s3`) credentials. WhatsApp sharing runs manually via admin `wa.me` links (no external WhatsApp API credentials required).
+   - Real `ADMIN_EMAIL`, `ADMIN_PASSWORD`, `STAFF_EMAIL`, `STAFF_PASSWORD`
+   - Set `FRONTEND_URL` & `CORS_ORIGINS` to your live HTTPS domain (`https://your-domain.in`)
+   - Production PhonePe (`PAYMENT_PROVIDER_MODE=phonepe_prod`) and storage (`STORAGE_PROVIDER_MODE=mongodb` or `s3`) credentials. WhatsApp sharing runs manually via Admin **WhatsApp Tickets** (`wa.me` links, no external WhatsApp/SMTP API credentials required).
 3. Place SSL certificates in `infrastructure/nginx/certs/fullchain.pem` and `privkey.pem` and enable the port 443 server block in `infrastructure/nginx/default.conf`.
 4. Launch the stack:
    ```bash

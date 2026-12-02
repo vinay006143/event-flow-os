@@ -2,8 +2,13 @@ import type { Request } from 'express';
 import { canTransitionBooking, type BookingStatus, type CreateBookingInput } from '@eventflow/shared';
 import { BookingModel, type IBooking } from './booking.model.js';
 import { AttendeeModel } from '../attendees/attendee.model.js';
+import { TicketModel } from '../tickets/ticket.model.js';
+import { PaymentModel } from '../payments/payment.model.js';
+import { NotificationLogModel } from '../notifications/notification.model.js';
+import { CheckinModel } from '../checkins/checkin.model.js';
 import { ReservationModel } from '../reservations/reservation.model.js';
 import { TicketTypeModel } from '../ticket-types/ticket-type.model.js';
+import { storageService } from '../../services/storage.service.js';
 import { getOrCreateEventConfig } from '../event/event.service.js';
 import {
   consumePromoCodeAtomically,
@@ -295,4 +300,188 @@ export async function finalizeReservationToSold(booking: IBooking): Promise<void
       );
     }
   }
+}
+
+async function adjustTicketTypeInventory(
+  ticketTypeId: unknown,
+  deltas: { reservedDelta?: number; soldDelta?: number },
+): Promise<void> {
+  const tt = await TicketTypeModel.findById(ticketTypeId);
+  if (!tt) return;
+  if (deltas.reservedDelta) {
+    tt.reservedQuantity = Math.max(0, tt.reservedQuantity + deltas.reservedDelta);
+  }
+  if (deltas.soldDelta) {
+    tt.soldQuantity = Math.max(0, tt.soldQuantity + deltas.soldDelta);
+  }
+  await tt.save();
+}
+
+async function deleteTicketStoredAssets(
+  tickets: Array<{ pdfStorageKey?: string; imageStorageKey?: string }>,
+): Promise<void> {
+  for (const t of tickets) {
+    if (t.pdfStorageKey) {
+      await storageService.deleteObject(t.pdfStorageKey).catch(() => undefined);
+    }
+    if (t.imageStorageKey) {
+      await storageService.deleteObject(t.imageStorageKey).catch(() => undefined);
+    }
+  }
+}
+
+export async function deleteBookingCascade(
+  bookingId: string,
+  actor: { id: string; email: string },
+  req?: Request,
+): Promise<{ bookingReference: string; deletedTickets: number; deletedAttendees: number }> {
+  const booking = await BookingModel.findById(bookingId);
+  if (!booking) throw new NotFoundError('Booking not found');
+
+  const [tickets, attendeesCount, activeReservation] = await Promise.all([
+    TicketModel.find({ bookingId: booking._id }),
+    AttendeeModel.countDocuments({ bookingId: booking._id }),
+    ReservationModel.findOne({ _id: booking.reservationId, status: 'ACTIVE' }),
+  ]);
+
+  if (activeReservation) {
+    activeReservation.status = 'RELEASED';
+    await activeReservation.save();
+    for (const item of activeReservation.items) {
+      await adjustTicketTypeInventory(item.ticketTypeId, { reservedDelta: -item.quantity });
+    }
+  }
+
+  if (booking.status === 'PAID') {
+    const activeTicketCountsByType = new Map<string, number>();
+    for (const t of tickets) {
+      if (['ISSUED', 'CHECKED_IN', 'CHECKED_OUT'].includes(t.status)) {
+        const qty = t.groupSize ?? 1;
+        const key = String(t.ticketTypeId);
+        activeTicketCountsByType.set(key, (activeTicketCountsByType.get(key) ?? 0) + qty);
+      }
+    }
+    if (activeTicketCountsByType.size > 0) {
+      for (const [typeId, qty] of activeTicketCountsByType.entries()) {
+        await adjustTicketTypeInventory(typeId, { soldDelta: -qty });
+      }
+    } else {
+      for (const item of booking.items) {
+        await adjustTicketTypeInventory(item.ticketTypeId, { soldDelta: -item.quantity });
+      }
+    }
+  }
+
+  await deleteTicketStoredAssets(tickets);
+
+  await Promise.all([
+    AttendeeModel.deleteMany({ bookingId: booking._id }),
+    TicketModel.deleteMany({ bookingId: booking._id }),
+    PaymentModel.deleteMany({ bookingId: booking._id }),
+    NotificationLogModel.deleteMany({ bookingId: booking._id }),
+    CheckinModel.deleteMany({ bookingId: booking._id }),
+    BookingModel.deleteOne({ _id: booking._id }),
+  ]);
+
+  await recordAudit({
+    actorId: actor.id,
+    actorRole: 'admin',
+    actorEmail: actor.email,
+    action: 'BOOKING_DELETED',
+    entityType: 'Booking',
+    entityId: String(booking._id),
+    entityReference: booking.bookingReference,
+    req,
+    metadata: {
+      previousStatus: booking.status,
+      deletedTickets: tickets.length,
+      deletedAttendees: attendeesCount,
+    },
+  });
+
+  return {
+    bookingReference: booking.bookingReference,
+    deletedTickets: tickets.length,
+    deletedAttendees: attendeesCount,
+  };
+}
+
+export async function deleteAttendeeCascade(
+  attendeeId: string,
+  actor: { id: string; email: string },
+  req?: Request,
+): Promise<{ bookingReference: string; deletedBooking: boolean }> {
+  const attendee = await AttendeeModel.findById(attendeeId);
+  if (!attendee) throw new NotFoundError('Attendee not found');
+
+  const [booking, remainingSiblings] = await Promise.all([
+    BookingModel.findById(attendee.bookingId),
+    AttendeeModel.countDocuments({ bookingId: attendee.bookingId, _id: { $ne: attendee._id } }),
+  ]);
+
+  if (remainingSiblings === 0 && booking) {
+    await deleteBookingCascade(String(booking._id), actor, req);
+    return { bookingReference: attendee.bookingReference, deletedBooking: true };
+  }
+
+  const relatedTickets = await TicketModel.find({
+    $or: [{ attendeeId: attendee._id }, { 'members.attendeeId': attendee._id }],
+  });
+
+  let decrementedSold = false;
+  for (const ticket of relatedTickets) {
+    if (Array.isArray(ticket.members) && ticket.members.length > 1) {
+      ticket.members = ticket.members.filter((m) => String(m.attendeeId) !== String(attendee._id));
+      ticket.groupSize = ticket.members.length;
+      ticket.checkedInCount = ticket.members.filter((m) => m.checkedIn).length;
+      ticket.checkedOutCount = ticket.members.filter((m) => m.checkedOut).length;
+      if (String(ticket.attendeeId) === String(attendee._id) && ticket.members[0]) {
+        ticket.attendeeId = ticket.members[0].attendeeId;
+        ticket.attendeeName = ticket.members[0].fullName;
+        ticket.attendeeMobile = ticket.members[0].mobile;
+      }
+      await ticket.save();
+      if (!decrementedSold && booking?.status === 'PAID' && attendee.status === 'ACTIVE') {
+        await adjustTicketTypeInventory(attendee.ticketTypeId, { soldDelta: -1 });
+        decrementedSold = true;
+      }
+    } else {
+      await deleteTicketStoredAssets([ticket]);
+      await CheckinModel.deleteMany({ ticketDocId: ticket._id });
+      await TicketModel.deleteOne({ _id: ticket._id });
+      if (
+        !decrementedSold &&
+        booking?.status === 'PAID' &&
+        ['ISSUED', 'CHECKED_IN', 'CHECKED_OUT'].includes(ticket.status)
+      ) {
+        await adjustTicketTypeInventory(ticket.ticketTypeId, { soldDelta: -1 });
+        decrementedSold = true;
+      }
+    }
+  }
+
+  if (!decrementedSold && booking?.status === 'PAID' && attendee.status === 'ACTIVE') {
+    await adjustTicketTypeInventory(attendee.ticketTypeId, { soldDelta: -1 });
+  }
+
+  if (booking) {
+    booking.totalTickets = Math.max(0, remainingSiblings);
+    await booking.save();
+  }
+
+  await AttendeeModel.deleteOne({ _id: attendee._id });
+
+  await recordAudit({
+    actorId: actor.id,
+    actorRole: 'admin',
+    actorEmail: actor.email,
+    action: 'ATTENDEE_DELETED',
+    entityType: 'Attendee',
+    entityId: String(attendee._id),
+    entityReference: attendee.bookingReference,
+    req,
+    metadata: { fullName: attendee.fullName, mobile: attendee.mobile },
+  });
+
+  return { bookingReference: attendee.bookingReference, deletedBooking: false };
 }

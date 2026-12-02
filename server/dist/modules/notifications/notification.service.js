@@ -1,4 +1,5 @@
 import mongoose from 'mongoose';
+import { buildWhatsAppShareUrl, buildWhatsAppTicketMessage, formatWaMeNumber, } from '@eventflow/shared';
 import { env } from '../../config/env.js';
 import { logger } from '../../config/logger.js';
 import { NotificationLogModel } from './notification.model.js';
@@ -6,43 +7,9 @@ import { BookingModel } from '../bookings/booking.model.js';
 import { TicketModel } from '../tickets/ticket.model.js';
 import { getOrCreateEventConfig } from '../event/event.service.js';
 import { NotFoundError } from '../../utils/errors.js';
-/**
- * Formats a participant mobile number into international digit format expected by https://wa.me/<digits>.
- */
-export function formatWaMeNumber(raw) {
-    let digits = raw.replace(/[^0-9]/g, '');
-    if (!digits)
-        return '';
-    if (digits.startsWith('00') && digits.length > 10) {
-        digits = digits.slice(2);
-    }
-    if (digits.length === 11 && digits.startsWith('0')) {
-        digits = digits.slice(1);
-    }
-    if (digits.length === 10 && /^[6-9]/.test(digits)) {
-        digits = `91${digits}`;
-    }
-    return digits.length >= 10 ? digits : '';
-}
-export function buildManualWhatsAppMessage(params) {
-    const venueText = [params.venueName, params.venueCity].filter(Boolean).join(', ');
-    const lines = [
-        `Hello ${params.participantName},`,
-        '',
-        `Event: ${params.eventName}${params.eventSubtitle ? ` (${params.eventSubtitle})` : ''}${venueText ? ` — ${venueText}` : ''}`,
-        `Registration ID: ${params.ticketId || params.bookingReference}`,
-        `Booking Reference: ${params.bookingReference}${params.groupSize && params.groupSize > 1 ? ` (${params.groupSize} Members)` : ''}`,
-        '',
-        'Please find your official event image pass attached.',
-    ];
-    return lines.join('\n');
-}
-export function buildWaMeUrl(mobile, message) {
-    const digits = formatWaMeNumber(mobile);
-    if (!digits)
-        return null;
-    return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
-}
+export { formatWaMeNumber };
+export const buildManualWhatsAppMessage = buildWhatsAppTicketMessage;
+export const buildWaMeUrl = buildWhatsAppShareUrl;
 export async function updateManualWhatsAppShareStatus(params) {
     const booking = await BookingModel.findById(params.bookingId);
     if (!booking)
@@ -58,6 +25,8 @@ export async function updateManualWhatsAppShareStatus(params) {
                 .lean(),
             getOrCreateEventConfig(),
         ]);
+        const frontendBase = env.FRONTEND_URL.replace(/\/+$/, '');
+        const ticketLink = ticket ? `${frontendBase}/ticket/${ticket.secureReference}` : null;
         const preview = buildManualWhatsAppMessage({
             participantName: booking.primaryContact.fullName,
             bookingReference: booking.bookingReference,
@@ -67,6 +36,8 @@ export async function updateManualWhatsAppShareStatus(params) {
             eventSubtitle: event.subtitle,
             venueName: event.venue.name,
             venueCity: event.venue.city,
+            doorsOpenTime: event.doorsOpenTime,
+            ticketLink,
         });
         await NotificationLogModel.create({
             bookingId: booking._id,
@@ -99,14 +70,22 @@ export async function getManualShareQueueOverview(params) {
     }
     if (params.search?.trim()) {
         const q = params.search.trim();
-        const matchingTickets = await TicketModel.find({ ticketId: new RegExp(q, 'i') })
+        const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const digitsOnly = q.replace(/[^0-9]/g, '');
+        const mobilePattern = digitsOnly.length >= 4 ? digitsOnly.slice(-10) : null;
+        const matchingTickets = await TicketModel.find({
+            $or: [
+                { ticketId: new RegExp(escaped, 'i') },
+                ...(mobilePattern ? [{ attendeeMobile: new RegExp(mobilePattern, 'i') }] : []),
+            ],
+        })
             .select('bookingId')
             .lean();
         const bookingIds = matchingTickets.map((t) => t.bookingId);
         filter.$or = [
-            { bookingReference: new RegExp(q, 'i') },
-            { 'primaryContact.fullName': new RegExp(q, 'i') },
-            { 'primaryContact.mobile': new RegExp(q, 'i') },
+            { bookingReference: new RegExp(escaped, 'i') },
+            { 'primaryContact.fullName': new RegExp(escaped, 'i') },
+            { 'primaryContact.mobile': new RegExp(mobilePattern || escaped, 'i') },
             ...(bookingIds.length > 0 ? [{ _id: { $in: bookingIds } }] : []),
         ];
     }
@@ -122,6 +101,7 @@ export async function getManualShareQueueOverview(params) {
         bookingId: { $in: bookingIds },
         status: { $ne: 'REISSUED' },
     })
+        .select('ticketId secureReference bookingId status attendeeName attendeeMobile ticketTypeName groupSize')
         .sort({ createdAt: -1 })
         .lean();
     const ticketByBooking = new Map();
@@ -130,10 +110,14 @@ export async function getManualShareQueueOverview(params) {
         if (!ticketByBooking.has(key))
             ticketByBooking.set(key, t);
     }
+    const frontendBase = env.FRONTEND_URL.replace(/\/+$/, '');
     const items = bookings.map((b) => {
         const ticket = ticketByBooking.get(String(b._id)) ?? null;
+        const registeredName = (b.primaryContact?.fullName || ticket?.attendeeName || '').trim();
+        const registeredMobile = (b.primaryContact?.mobile || ticket?.attendeeMobile || '').trim();
+        const ticketLink = ticket ? `${frontendBase}/ticket/${ticket.secureReference}` : null;
         const shareMessage = buildManualWhatsAppMessage({
-            participantName: b.primaryContact.fullName,
+            participantName: registeredName,
             bookingReference: b.bookingReference,
             ticketId: ticket?.ticketId,
             groupSize: ticket?.groupSize ?? b.totalTickets,
@@ -141,13 +125,30 @@ export async function getManualShareQueueOverview(params) {
             eventSubtitle: event.subtitle,
             venueName: event.venue.name,
             venueCity: event.venue.city,
+            doorsOpenTime: event.doorsOpenTime,
+            ticketLink,
         });
+        const sanitizedTicket = ticket
+            ? {
+                _id: ticket._id,
+                ticketId: ticket.ticketId,
+                secureReference: ticket.secureReference,
+                bookingId: ticket.bookingId,
+                status: ticket.status,
+                attendeeName: ticket.attendeeName,
+                ticketTypeName: ticket.ticketTypeName,
+                groupSize: ticket.groupSize,
+            }
+            : null;
         return {
             ...b,
+            registeredName,
+            registeredMobile,
             whatsappShareStatus: b.whatsappShareStatus ?? 'NOT_SENT',
-            ticket,
+            ticket: sanitizedTicket,
             shareMessage,
-            waMeUrl: buildWaMeUrl(b.primaryContact.mobile, shareMessage),
+            waMeUrl: buildWaMeUrl(registeredMobile, shareMessage),
+            ticketLink,
         };
     });
     return {

@@ -2,37 +2,25 @@ import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Check, Download, MessageCircle } from 'lucide-react';
 import { toast } from 'sonner';
+import {
+  buildWhatsAppShareUrl,
+  buildWhatsAppTicketMessage,
+  formatWaMeNumber,
+} from '@eventflow/shared';
 import { api } from '../../services/api';
 import { Button, StatusBadge } from '../ui/primitives';
 
-export function formatWaMeDigits(rawMobile?: string | null): string {
-  let digits = String(rawMobile || '').replace(/[^0-9]/g, '');
-  if (!digits) return '';
-  if (digits.startsWith('00') && digits.length > 10) {
-    digits = digits.slice(2);
-  }
-  if (digits.length === 11 && digits.startsWith('0')) {
-    digits = digits.slice(1);
-  }
-  if (digits.length === 10 && /^[6-9]/.test(digits)) {
-    digits = `91${digits}`;
-  }
-  return digits.length >= 10 ? digits : '';
-}
+export const formatWaMeDigits = formatWaMeNumber;
+export const buildWaMeLink = buildWhatsAppShareUrl;
 
 export function getTicketDownloadHref(secureReference: string, format: 'pdf' | 'png'): string {
   const apiBase = import.meta.env.VITE_API_BASE_URL || '/api/v1';
   return `${apiBase}/tickets/pass/${secureReference}/download?format=${format}`;
 }
 
-function getTicketAbsoluteUrl(secureReference: string, format?: 'pdf' | 'png'): string | null {
+function getTicketAbsoluteUrl(secureReference: string): string | null {
   if (!secureReference || typeof window === 'undefined') return null;
-  const origin = window.location.origin;
-  if (!format) {
-    return `${origin}/ticket/${secureReference}`;
-  }
-  const href = getTicketDownloadHref(secureReference, format);
-  return href.startsWith('http') ? href : `${origin}${href}`;
+  return `${window.location.origin}/ticket/${secureReference}`;
 }
 
 export function buildParticipantWhatsAppMessage(params: {
@@ -42,6 +30,7 @@ export function buildParticipantWhatsAppMessage(params: {
   groupSize?: number;
   secureReference?: string | null;
   eventName?: string | null;
+  eventSubtitle?: string | null;
   venueName?: string | null;
   venueCity?: string | null;
   doorsOpenTime?: string | null;
@@ -49,43 +38,18 @@ export function buildParticipantWhatsAppMessage(params: {
 }): string {
   if (params.customMessage?.trim()) return params.customMessage.trim();
 
-  const ticketLink = params.secureReference ? getTicketAbsoluteUrl(params.secureReference) : null;
-  const imagePassUrl = params.secureReference ? getTicketAbsoluteUrl(params.secureReference, 'png') : null;
-
-  const lines = [`Hello ${params.participantName || 'Participant'},`, ''];
-
-  if (params.eventName) {
-    const venueText = [params.venueName, params.venueCity].filter(Boolean).join(', ');
-    lines.push(`Event: ${params.eventName}${venueText ? ` — ${venueText}` : ''}`);
-  }
-  if (params.doorsOpenTime) {
-    lines.push(`Timing: ${params.doorsOpenTime}`);
-  }
-
-  lines.push(`Registration ID: ${params.ticketId || params.bookingReference}`);
-  lines.push(
-    `Booking Reference: ${params.bookingReference}${
-      params.groupSize && params.groupSize > 1 ? ` (${params.groupSize} Members)` : ''
-    }`,
-  );
-
-  if (ticketLink) {
-    lines.push(`Ticket Link: ${ticketLink}`);
-  }
-  if (imagePassUrl) {
-    lines.push(`Ticket Image URL: ${imagePassUrl}`);
-  }
-
-  lines.push('');
-  lines.push('Please find your official event image pass attached.');
-
-  return lines.join('\n');
-}
-
-export function buildWaMeLink(mobile: string | null | undefined, message: string): string | null {
-  const digits = formatWaMeDigits(mobile);
-  if (!digits) return null;
-  return `https://wa.me/${digits}?text=${encodeURIComponent(message)}`;
+  return buildWhatsAppTicketMessage({
+    participantName: params.participantName,
+    bookingReference: params.bookingReference,
+    ticketId: params.ticketId,
+    groupSize: params.groupSize,
+    eventName: params.eventName,
+    eventSubtitle: params.eventSubtitle,
+    venueName: params.venueName,
+    venueCity: params.venueCity,
+    doorsOpenTime: params.doorsOpenTime,
+    ticketLink: params.secureReference ? getTicketAbsoluteUrl(params.secureReference) : null,
+  });
 }
 
 function triggerFileDownload(href: string, filename: string) {
@@ -159,6 +123,7 @@ export function WhatsAppShareControls({
     groupSize,
     secureReference,
     eventName: publicEvent?.name,
+    eventSubtitle: publicEvent?.subtitle,
     venueName: publicEvent?.venue?.name,
     venueCity: publicEvent?.venue?.city,
     doorsOpenTime: publicEvent?.doorsOpenTime,
@@ -181,7 +146,7 @@ export function WhatsAppShareControls({
     }
 
     window.open(waMeHref, '_blank', 'noopener,noreferrer');
-    toast.info('Image pass (PNG) downloaded — attach the image in WhatsApp, send, then click Mark as Sent.');
+    toast.info('Greeting opened in WhatsApp & image ticket downloaded — attach the PNG ticket and click Mark as Sent.');
   };
 
   const handleMarkAsSent = async () => {
@@ -207,6 +172,7 @@ export function WhatsAppShareControls({
         type="button"
         onClick={handleSendWhatsApp}
         disabled={!waMeHref}
+        title={waMeHref ? `Send WhatsApp greeting & ticket link to ${mobile}` : 'Valid registered mobile number required'}
         className={`${compactActionClass} bg-emerald-600 text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50`}
       >
         <MessageCircle className="h-3.5 w-3.5" />

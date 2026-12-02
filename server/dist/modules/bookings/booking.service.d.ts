@@ -12,4 +12,19 @@ export declare function createBookingFromReservation(input: CreateBookingInput, 
     retrievalToken: string;
 }>;
 export declare function finalizeReservationToSold(booking: IBooking): Promise<void>;
+export declare function deleteBookingCascade(bookingId: string, actor: {
+    id: string;
+    email: string;
+}, req?: Request): Promise<{
+    bookingReference: string;
+    deletedTickets: number;
+    deletedAttendees: number;
+}>;
+export declare function deleteAttendeeCascade(attendeeId: string, actor: {
+    id: string;
+    email: string;
+}, req?: Request): Promise<{
+    bookingReference: string;
+    deletedBooking: boolean;
+}>;
 //# sourceMappingURL=booking.service.d.ts.map
